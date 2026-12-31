@@ -598,7 +598,16 @@ impl Grid {
             return;
         }
 
-        let raw_width = unicode_width::UnicodeWidthChar::width(c).unwrap_or(1);
+        // `㉿` (U+327F) is widely used in Kali/Ark prompts as a single-cell
+        // separator glyph (rendered 1 cell wide in Nerd Fonts & Windows ConPTY),
+        // even though Unicode EAW classifies it as Wide (2) — keeping it 1 cell
+        // prevents an awkward blank gap in `user㉿host` and prevents 1-column
+        // right-edge clipping on full-width status bars!
+        let raw_width = if c == '\u{327F}' {
+            1
+        } else {
+            unicode_width::UnicodeWidthChar::width(c).unwrap_or(1)
+        };
         // Zero-width characters (combining marks, VS15, ZWJ U+200D) must not
         // advance the cursor or shift TUI borders.
         if raw_width == 0 {

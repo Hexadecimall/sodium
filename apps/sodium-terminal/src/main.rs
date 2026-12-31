@@ -28,11 +28,11 @@ use std::time::{Duration, Instant};
 
 use gpui::{
     bounds, canvas, div, fill, point, prelude::*, px, quad, size, BorderStyle as GpuiBorderStyle,
-    Bounds, ClipboardItem, Context, Corners, CursorStyle, FocusHandle, Font, FontFeatures,
-    FontStyle, FontWeight, KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent,
-    MouseUpEvent, PathBuilder, Pixels, Point, Render, ScrollDelta, ScrollEvent, SharedString,
-    StrikethroughStyle, TextAlign, TextRun, TitlebarOptions, UnderlineStyle, Window, WindowBounds,
-    WindowKind, WindowOptions,
+    Bounds, ClipboardItem, Context, Corners, CursorStyle, FocusHandle, Font, FontFallbacks,
+    FontFeatures, FontStyle, FontWeight, KeyDownEvent, MouseButton, MouseDownEvent,
+    MouseMoveEvent, MouseUpEvent, PathBuilder, Pixels, Point, Render, ScrollDelta, ScrollEvent,
+    SharedString, StrikethroughStyle, TextAlign, TextRun, TitlebarOptions, UnderlineStyle, Window,
+    WindowBounds, WindowKind, WindowOptions,
 };
 
 use config::{
@@ -232,15 +232,25 @@ fn spawn_main_window(
         WindowKind::Normal
     };
 
-    let frameless_mac = cfg!(target_os = "macos")
-        && (theme.chrome_mode != ChromeMode::Native || theme.window_shape != WindowShape::Native);
+    // On macOS, ALWAYS use a unified transparent titlebar with floating traffic
+    // lights integrated cleanly into Sodium's themed top bar (never the clunky
+    // opaque grey native macOS chrome!).
+    let titlebar = if cfg!(target_os = "macos") {
+        Some(TitlebarOptions {
+            title: None,
+            appears_transparent: true,
+            traffic_light_position: Some(point(px(14.0), px(12.0))),
+        })
+    } else {
+        Some(TitlebarOptions {
+            title: Some(SharedString::from("Sodium")),
+            appears_transparent: false,
+            traffic_light_position: None,
+        })
+    };
     let options = WindowOptions {
         window_bounds: Some(window_bounds),
-        titlebar: Some(TitlebarOptions {
-            title: Some(SharedString::from("Sodium")),
-            appears_transparent: frameless_mac,
-            traffic_light_position: frameless_mac.then(|| point(px(10.0), px(10.0))),
-        }),
+        titlebar,
         focus: true,
         // On Windows we start hidden so Win32 styles/backdrop/DWM apply before
         // `activate_window()` reveals it with zero white flash; on Linux/macOS
@@ -314,15 +324,11 @@ fn spawn_dropdown_window(coordinator: Arc<SharedCoordinator>, cx: &mut gpui::App
     let bg_appearance = theme.backdrop.to_gpui();
     let make_dropdown_options = move |kind: WindowKind| WindowOptions {
         window_bounds: Some(window_bounds),
-        titlebar: if cfg!(target_os = "linux") {
-            None
-        } else {
-            Some(TitlebarOptions {
-                title: Some(SharedString::from("Sodium Dropdown")),
-                appears_transparent: cfg!(target_os = "macos"),
-                traffic_light_position: None,
-            })
-        },
+        // Always borderless / `titlebar: None` for the dropdown on all platforms:
+        // on Windows this ensures GPUI's `WM_NCCALCSIZE` gives 100% full-bleed
+        // client area (zero dead 16px/39px Acrylic overhang!), and on macOS/Linux
+        // it yields a clean floating sheet with no titlebar chrome.
+        titlebar: None,
         focus: true,
         show: !cfg!(windows),
         kind,
@@ -3121,25 +3127,41 @@ impl SodiumApp {
         cx: &mut Context<Self>,
     ) -> Option<gpui::Stateful<gpui::Div>> {
         let t = &self.theme;
+        let mac_unified_bar =
+            cfg!(target_os = "macos") && !self.is_dropdown && t.chrome_mode != ChromeMode::Frameless;
         let show_tabs = match t.tab_bar_mode {
             TabBarMode::Always => true,
             TabBarMode::Auto => self.sessions.len() > 1,
             TabBarMode::Hidden => false,
         };
-        if !show_tabs {
+        if !show_tabs && !mac_unified_bar {
             return None;
         }
 
-        let bar_bg = t.background.blend(Rgb(0, 0, 0), 0.16).to_hsla(t.opacity);
+        let bar_bg = if mac_unified_bar {
+            t.background.blend(t.foreground, 0.03).to_hsla(
+                match t.backdrop {
+                    config::WindowBackdrop::Opaque => 1.0,
+                    _ => (t.opacity * 0.72).min(0.88),
+                },
+            )
+        } else {
+            t.background.blend(Rgb(0, 0, 0), 0.16).to_hsla(t.opacity)
+        };
         let fg = t.foreground.to_hsla(1.0);
         let fg_dim = t.foreground.to_hsla(0.58);
         let sep = t.foreground.to_hsla(0.08);
+        let accent_hi = t.accent.to_hsla(0.88);
+        let accent_press = t.accent.to_hsla(0.30);
+        let hover_bg = t.foreground.to_hsla(0.08);
+        let btn_hover_bg = t.foreground.to_hsla(0.12);
 
         let mut tabs_area = div().flex().items_center().gap(px(5.0)).overflow_hidden();
 
         for (i, sess) in self.sessions.iter().enumerate() {
             let selected = i == self.active;
             let title = sess.display_title();
+            let single_mac_tab = mac_unified_bar && self.sessions.len() == 1 && !show_tabs;
             tabs_area = tabs_area.child(
                 div()
                     .id(SharedString::from(format!("tab-pill-{i}")))
@@ -3148,21 +3170,29 @@ impl SodiumApp {
                     .rounded(px(6.0))
                     .cursor_pointer()
                     .bg(if selected {
-                        t.background.blend(t.foreground, 0.10).to_hsla(0.95)
+                        if single_mac_tab {
+                            t.foreground.to_hsla(0.06)
+                        } else {
+                            t.background.blend(t.foreground, 0.10).to_hsla(0.95)
+                        }
                     } else {
                         gpui::transparent_black()
                     })
                     .border_1()
                     .border_color(if selected {
-                        t.accent.to_hsla(0.55)
+                        if single_mac_tab {
+                            t.foreground.to_hsla(0.10)
+                        } else {
+                            t.accent.to_hsla(0.55)
+                        }
                     } else {
                         gpui::transparent_black()
                     })
                     .hover(move |s| {
                         if selected {
-                            s.border_color(t.accent.to_hsla(0.88))
+                            s.border_color(accent_hi)
                         } else {
-                            s.bg(t.foreground.to_hsla(0.08))
+                            s.bg(hover_bg)
                         }
                     })
                     .active(|s| s.opacity(0.86))
@@ -3188,23 +3218,25 @@ impl SodiumApp {
                             .text_color(if selected { fg } else { fg_dim })
                             .child(title),
                     )
-                    .child(
-                        div()
-                            .id(SharedString::from(format!("tab-x-{i}")))
-                            .px(px(3.0))
-                            .rounded(px(3.0))
-                            .text_size(px(10.5))
-                            .text_color(fg_dim)
-                            .on_mouse_down(
-                                MouseButton::Left,
-                                cx.listener(move |this, _, window, cx| {
-                                    cx.stop_propagation();
-                                    this.close_tab_at(i, window, cx);
-                                    cx.notify();
-                                }),
-                            )
-                            .child("×"),
-                    ),
+                    .when(!single_mac_tab, |el| {
+                        el.child(
+                            div()
+                                .id(SharedString::from(format!("tab-x-{i}")))
+                                .px(px(3.0))
+                                .rounded(px(3.0))
+                                .text_size(px(10.5))
+                                .text_color(fg_dim)
+                                .on_mouse_down(
+                                    MouseButton::Left,
+                                    cx.listener(move |this, _, window, cx| {
+                                        cx.stop_propagation();
+                                        this.close_tab_at(i, window, cx);
+                                        cx.notify();
+                                    }),
+                                )
+                                .child("×"),
+                        )
+                    }),
             );
         }
 
@@ -3216,8 +3248,8 @@ impl SodiumApp {
                     .py(px(2.0))
                     .rounded(px(5.0))
                     .cursor_pointer()
-                    .hover(|s| s.bg(t.foreground.to_hsla(0.12)).text_color(fg))
-                    .active(|s| s.bg(t.accent.to_hsla(0.30)).opacity(0.85))
+                    .hover(move |s| s.bg(btn_hover_bg).text_color(fg))
+                    .active(move |s| s.bg(accent_press).opacity(0.85))
                     .text_size(px(13.0))
                     .text_color(fg_dim)
                     .on_mouse_down(
@@ -3246,8 +3278,8 @@ impl SodiumApp {
                     .py(px(2.0))
                     .rounded(px(5.0))
                     .cursor_pointer()
-                    .hover(|s| s.bg(t.foreground.to_hsla(0.12)).text_color(fg))
-                    .active(|s| s.bg(t.accent.to_hsla(0.30)).opacity(0.85))
+                    .hover(move |s| s.bg(btn_hover_bg).text_color(fg))
+                    .active(move |s| s.bg(accent_press).opacity(0.85))
                     .text_size(px(11.0))
                     .text_color(fg_dim)
                     .on_mouse_down(
@@ -3266,29 +3298,102 @@ impl SodiumApp {
                     .child("▾"),
             );
 
-        let is_frameless =
-            t.chrome_mode != ChromeMode::Native || t.window_shape != WindowShape::Native;
+        let is_draggable = mac_unified_bar
+            || t.chrome_mode != ChromeMode::Native
+            || t.window_shape != WindowShape::Native;
 
         let mut bar = div()
             .id("sodium-tabbar")
-            .h(px(28.0))
+            .h(if mac_unified_bar { px(36.0) } else { px(28.0) })
             .w_full()
-            .px(px(8.0))
+            .pl(if mac_unified_bar || (cfg!(target_os = "macos") && !self.is_dropdown) {
+                px(78.0)
+            } else {
+                px(8.0)
+            })
+            .pr(px(10.0))
             .bg(bar_bg)
             .border_b_1()
             .border_color(sep)
             .flex()
             .items_center()
+            .justify_between()
             .child(tabs_area);
 
-        if is_frameless {
+        if mac_unified_bar {
+            let accent_badge_bg = t.accent.to_hsla(0.18);
+            let accent_badge_border = t.accent.to_hsla(0.45);
+            let accent_fg = t.accent.to_hsla(1.0);
+            let mut right_actions = div().flex().items_center().gap(px(6.0)).flex_shrink_0();
+            if t.always_on_top {
+                right_actions = right_actions.child(
+                    div()
+                        .id("mac-pin-indicator")
+                        .px(px(7.0))
+                        .py(px(2.0))
+                        .rounded(px(5.0))
+                        .bg(accent_badge_bg)
+                        .border_1()
+                        .border_color(accent_badge_border)
+                        .text_size(px(10.0))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(accent_fg)
+                        .cursor_pointer()
+                        .hover(move |s| s.border_color(accent_hi))
+                        .active(|s| s.opacity(0.8))
+                        .on_mouse_down(
+                            MouseButton::Left,
+                            cx.listener(|this, _, window, cx| {
+                                cx.stop_propagation();
+                                let mut next = this.theme.clone();
+                                next.always_on_top = !next.always_on_top;
+                                this.apply_theme(next, true, window, cx);
+                            }),
+                        )
+                        .child("PINNED"),
+                );
+            }
+            right_actions = right_actions.child(
+                div()
+                    .id("mac-titlebar-palette-btn")
+                    .px(px(7.0))
+                    .py(px(2.0))
+                    .rounded(px(5.0))
+                    .cursor_pointer()
+                    .text_size(px(11.0))
+                    .text_color(fg_dim)
+                    .hover(move |s| s.bg(btn_hover_bg).text_color(fg))
+                    .active(move |s| s.bg(accent_press).opacity(0.85))
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(|this, _, _, cx| {
+                            cx.stop_propagation();
+                            this.settings.close();
+                            if this.palette.open {
+                                this.palette.close();
+                            } else {
+                                this.palette.open_page(PalettePage::Root);
+                            }
+                            cx.notify();
+                        }),
+                    )
+                    .child("⌘⇧P"),
+            );
+            bar = bar.child(right_actions);
+        }
+
+        if is_draggable {
             let hwnd = self.hwnd;
             bar = bar.on_mouse_down(MouseButton::Left, move |ev, window, _| {
                 if ev.click_count >= 2 {
                     window.zoom_window();
-                } else if let Some(h) = hwnd {
-                    win32::start_native_drag(h);
                 } else {
+                    #[cfg(windows)]
+                    if let Some(h) = hwnd {
+                        win32::start_native_drag(h);
+                        return;
+                    }
+                    let _ = hwnd;
                     window.start_window_move();
                 }
             });
@@ -4138,18 +4243,13 @@ impl SodiumApp {
                         });
                     };
 
+                    let mut narrow_emoji_cells: Vec<(usize, char, (Rgb, bool, bool, bool, bool))> =
+                        Vec::new();
+
                     for (col_idx, &(cell, _)) in row_cells[..=end_col].iter().enumerate() {
-                        // Emit `' '` for wide-char continuation (`'\0'`) so GPUI's
-                        // `force_width` advances by 2 cells instead of collapsing
-                        // wide characters into 1 column!
-                        let ch_out = if cell.c == '\0'
-                            || cell.invisible
-                            || is_custom_gpu_glyph(cell.c)
-                        {
-                            ' '
-                        } else {
-                            cell.c
-                        };
+                        let next_is_cont = row_cells
+                            .get(col_idx + 1)
+                            .is_some_and(|(nc, _)| nc.c == '\0');
                         let fg_rgb = effective_fg(cell);
                         let style = (
                             fg_rgb,
@@ -4158,16 +4258,38 @@ impl SodiumApp {
                             cell.underline,
                             cell.strikethrough,
                         );
-                        let next_is_cont = row_cells
-                            .get(col_idx + 1)
-                            .is_some_and(|(nc, _)| nc.c == '\0');
+                        // 1-cell emoji-capable symbols (`⚙`, `⏱`, `⚠`, etc.) often
+                        // fall back to a 2-cell-wide color emoji font (`Segoe UI Emoji`
+                        // / `Apple Color Emoji`) and bleed over the next character (`⚙0`,
+                        // `⏱46m39s`). Paint them individually constrained to 1 cell with
+                        // monochrome symbol fallbacks + auto-scaling!
+                        let is_narrow_emoji = !cell.invisible
+                            && !next_is_cont
+                            && crate::grid::is_vs16_emoji_symbol(cell.c);
+
+                        // Emit `' '` for wide-char continuation (`'\0'`) or separately
+                        // rendered narrow emoji so GPUI's `force_width` stays 100% locked
+                        // to exact column boundaries!
+                        let ch_out = if cell.c == '\0'
+                            || cell.invisible
+                            || is_custom_gpu_glyph(cell.c)
+                            || is_narrow_emoji
+                        {
+                            if is_narrow_emoji {
+                                narrow_emoji_cells.push((col_idx, cell.c, style));
+                            }
+                            ' '
+                        } else {
+                            cell.c
+                        };
+
                         let before_len = line_str.len();
                         line_str.push(ch_out);
-                        if crate::grid::is_vs16_emoji_symbol(ch_out) {
-                            // Match presentation selector to allocated cell width:
-                            // 2 cells -> VS16 emoji; 1 cell -> VS15 crisp narrow glyph
-                            // so `⚙ 0` / `⏱ 6s` never collide with adjacent text!
-                            line_str.push(if next_is_cont { '\u{FE0F}' } else { '\u{FE0E}' });
+                        if !is_narrow_emoji
+                            && next_is_cont
+                            && crate::grid::is_vs16_emoji_symbol(ch_out)
+                        {
+                            line_str.push('\u{FE0F}');
                         }
                         let char_len = line_str.len() - before_len;
 
@@ -4185,6 +4307,7 @@ impl SodiumApp {
                         push_run(&mut runs, prev, cur_len);
                     }
 
+                    let row_y = snap(oy + r as f32 * ch);
                     if !line_str.is_empty() && !runs.is_empty() {
                         let shaped = window.text_system().shape_line(
                             SharedString::from(line_str),
@@ -4192,7 +4315,7 @@ impl SodiumApp {
                             &runs,
                             Some(data.cell_width),
                         );
-                        let origin = point(px(ox), px(snap(oy + r as f32 * ch)));
+                        let origin = point(px(ox), px(row_y));
                         let _ = shaped.paint(
                             origin,
                             data.cell_height,
@@ -4201,6 +4324,88 @@ impl SodiumApp {
                             window,
                             cx,
                         );
+                    }
+
+                    if !narrow_emoji_cells.is_empty() {
+                        #[cfg(windows)]
+                        let sym_fallbacks = Some(FontFallbacks::from_fonts(vec![
+                            "Segoe UI Symbol".to_string(),
+                            "Segoe UI Emoji".to_string(),
+                        ]));
+                        #[cfg(target_os = "macos")]
+                        let sym_fallbacks = Some(FontFallbacks::from_fonts(vec![
+                            "Apple Symbols".to_string(),
+                            "Menlo".to_string(),
+                        ]));
+                        #[cfg(not(any(windows, target_os = "macos")))]
+                        let sym_fallbacks = Some(FontFallbacks::from_fonts(vec![
+                            "DejaVu Sans Mono".to_string(),
+                            "Noto Sans Symbols 2".to_string(),
+                        ]));
+
+                        for (col_idx, ch_sym, style) in narrow_emoji_cells {
+                            let (fg_rgb, bold, italic, underline, strike) = style;
+                            let fg_hsla = fg_rgb.to_hsla(1.0);
+                            let sym_text = format!("{ch_sym}\u{FE0E}");
+                            let sym_run = TextRun {
+                                len: sym_text.len(),
+                                font: Font {
+                                    family: family.clone(),
+                                    features: data.features.clone(),
+                                    fallbacks: sym_fallbacks.clone(),
+                                    weight: if bold {
+                                        FontWeight::BOLD
+                                    } else {
+                                        FontWeight::NORMAL
+                                    },
+                                    style: if italic {
+                                        FontStyle::Italic
+                                    } else {
+                                        FontStyle::Normal
+                                    },
+                                },
+                                color: fg_hsla,
+                                background_color: None,
+                                underline: underline.then_some(UnderlineStyle {
+                                    thickness: px(1.0),
+                                    color: Some(fg_hsla),
+                                    wavy: false,
+                                }),
+                                strikethrough: strike.then_some(StrikethroughStyle {
+                                    thickness: px(1.0),
+                                    color: Some(fg_hsla),
+                                }),
+                            };
+                            let mut shaped = window.text_system().shape_line(
+                                SharedString::from(sym_text.clone()),
+                                data.font_size,
+                                &[sym_run.clone()],
+                                None,
+                            );
+                            let max_w = cw * 1.06;
+                            let w_px = f32::from(shaped.width);
+                            if w_px > max_w && w_px > 0.1 {
+                                let ratio = (cw / w_px).clamp(0.45, 0.94);
+                                let scaled_fs = px(f32::from(data.font_size) * ratio);
+                                shaped = window.text_system().shape_line(
+                                    SharedString::from(sym_text),
+                                    scaled_fs,
+                                    &[sym_run],
+                                    None,
+                                );
+                            }
+                            let final_w = f32::from(shaped.width);
+                            let x_pad = ((cw - final_w) * 0.5).max(0.0);
+                            let sym_origin = point(px(snap(ox + col_idx as f32 * cw + x_pad)), px(row_y));
+                            let _ = shaped.paint(
+                                sym_origin,
+                                data.cell_height,
+                                TextAlign::Left,
+                                None,
+                                window,
+                                cx,
+                            );
+                        }
                     }
                 }
 
