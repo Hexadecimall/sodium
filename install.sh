@@ -27,6 +27,49 @@ for arg in "$@"; do
     esac
 done
 
+# Ensure rustc >= 1.100.0 (required by gpui 0.3 for std::mem::DropGuard).
+rustc_meets_min() {
+    local ver major minor
+    ver="$(rustc --version 2>/dev/null | awk '{print $2}' | cut -d- -f1)"
+    [[ -n "$ver" ]] || return 1
+    major="$(printf '%s' "$ver" | cut -d. -f1)"
+    minor="$(printf '%s' "$ver" | cut -d. -f2)"
+    [[ "$major" =~ ^[0-9]+$ && "$minor" =~ ^[0-9]+$ ]] || return 1
+    if (( major > 1 || (major == 1 && minor >= 100) )); then
+        return 0
+    fi
+    return 1
+}
+
+if [[ -d "$HOME/.cargo/bin" ]]; then
+    case ":$PATH:" in
+        *":$HOME/.cargo/bin:"*) ;;
+        *) export PATH="$HOME/.cargo/bin:$PATH" ;;
+    esac
+fi
+
+if ! command -v cargo >/dev/null 2>&1 || ! command -v rustc >/dev/null 2>&1; then
+    echo "error: Rust toolchain (cargo/rustc >= 1.100.0) not found. Install via https://rustup.rs" >&2
+    exit 1
+fi
+
+if ! rustc_meets_min; then
+    CUR_VER="$(rustc --version 2>/dev/null || echo unknown)"
+    echo "Detected $CUR_VER — Sodium requires Rust 1.100.0+ (for gpui 0.3)."
+    if command -v rustup >/dev/null 2>&1; then
+        echo "Updating Rust toolchain via rustup..."
+        rustup update stable
+        if ! rustc_meets_min; then
+            export RUSTUP_TOOLCHAIN="stable"
+        fi
+    fi
+    if ! rustc_meets_min; then
+        echo "error: rustc is still older than 1.100.0 ($(rustc --version 2>/dev/null))." >&2
+        echo "Update Rust (e.g. 'rustup update stable' or 'brew upgrade rust') and re-run." >&2
+        exit 1
+    fi
+fi
+
 SCRIPT_PATH="${BASH_SOURCE[0]:-}"
 REPO_ROOT=""
 TEMP_CLONE=""

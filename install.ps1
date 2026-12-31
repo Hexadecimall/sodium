@@ -170,6 +170,31 @@ New-Item -ItemType Directory -Force -Path $StartMenuDir | Out-Null
 
 Write-Host "`nInstalling to $InstallDir" -ForegroundColor Cyan
 
+function Test-RustcMinVersion {
+    $out = (& rustc --version 2>$null)
+    if ($out -match 'rustc\s+(\d+)\.(\d+)\.') {
+        $maj = [int]$Matches[1]
+        $min = [int]$Matches[2]
+        return ($maj -gt 1) -or ($maj -eq 1 -and $min -ge 100)
+    }
+    return $false
+}
+
+if (-not (Test-RustcMinVersion)) {
+    $cur = (& rustc --version 2>$null)
+    Write-Host "Detected '$cur' - Sodium requires Rust 1.100.0+ (for gpui 0.3)." -ForegroundColor Yellow
+    if (Get-Command rustup -ErrorAction SilentlyContinue) {
+        Write-Host "Updating Rust toolchain via rustup..." -ForegroundColor Cyan
+        & rustup update stable
+        if (-not (Test-RustcMinVersion)) {
+            $env:RUSTUP_TOOLCHAIN = "stable"
+        }
+    }
+    if (-not (Test-RustcMinVersion)) {
+        throw "rustc 1.100.0+ is required (found '$(& rustc --version 2>$null)'). Run 'rustup update stable' and retry."
+    }
+}
+
 $PrevDotNetDir = [System.IO.Directory]::GetCurrentDirectory()
 Push-Location $RepoRoot
 [System.IO.Directory]::SetCurrentDirectory($RepoRoot)
