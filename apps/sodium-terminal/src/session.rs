@@ -85,6 +85,7 @@ impl TerminalSession {
             })
             .expect("open pty");
 
+        let session_id = NEXT_SESSION_ID.fetch_add(1, Ordering::Relaxed);
         let clean_cwd = cwd.map(str::trim).filter(|s| !s.is_empty());
         let build_cmd = |exe: &str, args: &[String]| {
             let mut cmd = CommandBuilder::new(exe);
@@ -104,6 +105,12 @@ impl TerminalSession {
             cmd.env("COLORTERM", "truecolor");
             cmd.env("TERM_PROGRAM", "Sodium");
             cmd.env("TERM_PROGRAM_VERSION", env!("CARGO_PKG_VERSION"));
+            // Advertise WT_SESSION on Windows so shell configs, prompts, and
+            // scripts that gate OSC 4/10/11/12 color changes on WT_SESSION
+            // (Windows Terminal) work out of the box inside Sodium too!
+            if cfg!(windows) {
+                cmd.env("WT_SESSION", format!("sodium-session-{session_id}"));
+            }
 
             if theme.linux_syntax_mode {
                 cmd.env("SODIUM_LINUX_SYNTAX", "1");
@@ -190,7 +197,7 @@ impl TerminalSession {
         });
 
         Self {
-            id: NEXT_SESSION_ID.fetch_add(1, Ordering::Relaxed),
+            id: session_id,
             grid: Grid::new(INITIAL_COLS, INITIAL_ROWS, theme.clone()),
             parser: vte::Parser::new(),
             output_rx: rx,

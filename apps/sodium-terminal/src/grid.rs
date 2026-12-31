@@ -254,9 +254,9 @@ impl Grid {
             self.palette_256_overrides[idx] = rgb;
         }
         if idx < 16 {
-            if let Some(c) = rgb {
-                self.theme.palette[idx] = c;
-            }
+            // Queue the palette change for `apply_osc_color_changes -> update_theme`
+            // without prematurely mutating `self.theme.palette[idx]`, so
+            // `update_theme`'s `old_palette` check remaps existing cells in-place!
             self.pending_color_changes
                 .push(DynamicColorChange::Palette(idx, rgb));
         }

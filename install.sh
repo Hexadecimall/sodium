@@ -68,12 +68,12 @@ echo "Installing to $BIN_DIR"
 if [[ "$TERMINAL_ONLY" -eq 1 ]]; then
     echo
     echo "Building sodium-terminal (release)..."
-    (cd "$REPO_ROOT" && cargo build --release -p sodium-terminal)
+    (cd "$REPO_ROOT" && cargo build --release --manifest-path "$REPO_ROOT/Cargo.toml" -p sodium-terminal)
     WORKSPACE_BINS=("sodium-terminal")
 else
     echo
     echo "Building sodium (release, whole workspace)..."
-    (cd "$REPO_ROOT" && cargo build --release --workspace)
+    (cd "$REPO_ROOT" && cargo build --release --manifest-path "$REPO_ROOT/Cargo.toml" --workspace)
     WORKSPACE_BINS=("sodium-terminal" "ls" "cat" "pwd" "echo" "cp" "mv" "rm")
 fi
 

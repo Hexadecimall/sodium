@@ -96,7 +96,17 @@ function Ensure-LocalCodeSigningCert {
     return $cert
 }
 
-$RepoRoot = $PSScriptRoot
+$RepoRoot = if ($PSScriptRoot) {
+    $PSScriptRoot
+} elseif ($MyInvocation.MyCommand.Path) {
+    Split-Path -Parent $MyInvocation.MyCommand.Path
+} else {
+    (Get-Location).Path
+}
+$ManifestPath = Join-Path $RepoRoot "Cargo.toml"
+if (-not (Test-Path $ManifestPath)) {
+    throw "Could not find Cargo.toml at $ManifestPath. Run install.ps1 from the sodium repository checkout."
+}
 $IsElevated = Test-Admin
 $SystemInstallDir = Join-Path $Env:ProgramFiles "Sodium"
 
@@ -139,27 +149,30 @@ New-Item -ItemType Directory -Force -Path $StartMenuDir | Out-Null
 
 Write-Host "`nInstalling to $InstallDir" -ForegroundColor Cyan
 
+$PrevDotNetDir = [System.IO.Directory]::GetCurrentDirectory()
 Push-Location $RepoRoot
+[System.IO.Directory]::SetCurrentDirectory($RepoRoot)
 try {
     if ($TerminalOnly) {
-        $termArgs = @("build", "--release", "-p", "sodium-terminal")
+        $termArgs = @("build", "--release", "--manifest-path", $ManifestPath, "-p", "sodium-terminal")
         if ($UiAccess) { $termArgs += @("--features", "uiaccess") }
         Write-Host "`nBuilding sodium-terminal (release$(if ($UiAccess) { ', uiaccess' }))..." -ForegroundColor Cyan
         & cargo @termArgs
         if ($LASTEXITCODE -ne 0) { throw "cargo build failed" }
     } elseif ($UiAccess) {
         Write-Host "`nBuilding sodium workspace (release)..." -ForegroundColor Cyan
-        cargo build --release --workspace --exclude sodium-terminal
+        cargo build --release --manifest-path $ManifestPath --workspace --exclude sodium-terminal
         if ($LASTEXITCODE -ne 0) { throw "cargo build failed" }
         Write-Host "`nBuilding sodium-terminal (release, uiaccess)..." -ForegroundColor Cyan
-        cargo build --release -p sodium-terminal --features uiaccess
+        cargo build --release --manifest-path $ManifestPath -p sodium-terminal --features uiaccess
         if ($LASTEXITCODE -ne 0) { throw "cargo build (uiaccess) failed" }
     } else {
         Write-Host "`nBuilding sodium (release, whole workspace)..." -ForegroundColor Cyan
-        cargo build --release --workspace
+        cargo build --release --manifest-path $ManifestPath --workspace
         if ($LASTEXITCODE -ne 0) { throw "cargo build failed" }
     }
 } finally {
+    [System.IO.Directory]::SetCurrentDirectory($PrevDotNetDir)
     Pop-Location
 }
 

@@ -264,43 +264,50 @@ impl<'a> VtePerform for Perform<'a> {
                     };
                     let spec = spec.trim();
                     if spec == "?" {
-                        let rgb = match code {
+                        let pending_rgb = self
+                            .grid
+                            .pending_color_changes
+                            .iter()
+                            .rev()
+                            .find_map(|ch| match (code, ch) {
+                                (10, DynamicColorChange::Foreground(c)) => *c,
+                                (11, DynamicColorChange::Background(c)) => *c,
+                                (12, DynamicColorChange::Cursor(c)) => *c,
+                                (17, DynamicColorChange::SelectionBg(c)) => *c,
+                                _ => None,
+                            });
+                        let rgb = pending_rgb.or_else(|| match code {
                             10 => Some(self.grid.theme.foreground),
                             11 => Some(self.grid.theme.background),
                             12 => Some(self.grid.theme.cursor),
                             17 => Some(self.grid.theme.selection_bg),
                             _ => None,
-                        };
+                        });
                         if let Some(rgb) = rgb {
                             let resp = format!("\x1b]{code};{}{term}", format_osc_color(rgb));
                             self.responses.extend_from_slice(resp.as_bytes());
                         }
                     } else if let Some(rgb) = parse_osc_color(spec) {
+                        // Queue without prematurely overwriting `self.grid.theme`,
+                        // so `update_theme` remaps existing screen & scrollback
+                        // cells cleanly on the very same frame!
                         match code {
-                            10 => {
-                                self.grid.theme.foreground = rgb;
-                                self.grid
-                                    .pending_color_changes
-                                    .push(DynamicColorChange::Foreground(Some(rgb)));
-                            }
-                            11 => {
-                                self.grid.theme.background = rgb;
-                                self.grid
-                                    .pending_color_changes
-                                    .push(DynamicColorChange::Background(Some(rgb)));
-                            }
-                            12 => {
-                                self.grid.theme.cursor = rgb;
-                                self.grid
-                                    .pending_color_changes
-                                    .push(DynamicColorChange::Cursor(Some(rgb)));
-                            }
-                            17 => {
-                                self.grid.theme.selection_bg = rgb;
-                                self.grid
-                                    .pending_color_changes
-                                    .push(DynamicColorChange::SelectionBg(Some(rgb)));
-                            }
+                            10 => self
+                                .grid
+                                .pending_color_changes
+                                .push(DynamicColorChange::Foreground(Some(rgb))),
+                            11 => self
+                                .grid
+                                .pending_color_changes
+                                .push(DynamicColorChange::Background(Some(rgb))),
+                            12 => self
+                                .grid
+                                .pending_color_changes
+                                .push(DynamicColorChange::Cursor(Some(rgb))),
+                            17 => self
+                                .grid
+                                .pending_color_changes
+                                .push(DynamicColorChange::SelectionBg(Some(rgb))),
                             _ => {}
                         }
                     }
