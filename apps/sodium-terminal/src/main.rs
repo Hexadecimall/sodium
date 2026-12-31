@@ -250,6 +250,7 @@ fn spawn_main_window(
         is_movable: true,
         is_resizable: true,
         is_minimizable: true,
+        app_id: Some("sodium-terminal".into()),
         window_background: theme.backdrop.to_gpui(),
         ..Default::default()
     };
@@ -286,29 +287,80 @@ fn spawn_dropdown_window(coordinator: Arc<SharedCoordinator>, cx: &mut gpui::App
         size(px(960.0), px(420.0)),
         cx,
     ));
-    let options = WindowOptions {
+
+    #[cfg(target_os = "linux")]
+    let dropdown_kind = {
+        use gpui::layer_shell::{Anchor, KeyboardInteractivity, Layer, LayerShellOptions};
+        let anchor = match theme.dropdown_position {
+            DropdownPosition::Top => Anchor::TOP | Anchor::LEFT | Anchor::RIGHT,
+            DropdownPosition::Bottom => Anchor::BOTTOM | Anchor::LEFT | Anchor::RIGHT,
+            DropdownPosition::Left => Anchor::LEFT | Anchor::TOP | Anchor::BOTTOM,
+            DropdownPosition::Right => Anchor::RIGHT | Anchor::TOP | Anchor::BOTTOM,
+            DropdownPosition::Center => Anchor::empty(),
+        };
+        WindowKind::LayerShell(LayerShellOptions {
+            namespace: "sodium-dropdown".to_string(),
+            layer: Layer::Overlay,
+            anchor,
+            exclusive_zone: None,
+            exclusive_edge: None,
+            margin: Some((px(0.0), px(0.0), px(0.0), px(0.0))),
+            keyboard_interactivity: KeyboardInteractivity::OnDemand,
+        })
+    };
+    #[cfg(not(target_os = "linux"))]
+    let dropdown_kind = WindowKind::PopUp;
+
+    let bg_appearance = theme.backdrop.to_gpui();
+    let make_dropdown_options = move |kind: WindowKind| WindowOptions {
         window_bounds: Some(window_bounds),
-        titlebar: Some(TitlebarOptions {
-            title: Some(SharedString::from("Sodium Dropdown")),
-            appears_transparent: false,
-            traffic_light_position: None,
-        }),
+        titlebar: if cfg!(target_os = "linux") {
+            None
+        } else {
+            Some(TitlebarOptions {
+                title: Some(SharedString::from("Sodium Dropdown")),
+                appears_transparent: cfg!(target_os = "macos"),
+                traffic_light_position: None,
+            })
+        },
         focus: true,
-        show: false,
-        kind: WindowKind::PopUp,
+        show: !cfg!(windows),
+        kind,
         is_movable: true,
         is_resizable: true,
         is_minimizable: false,
-        window_background: theme.backdrop.to_gpui(),
+        app_id: Some("sodium-dropdown".into()),
+        window_background: bg_appearance,
         ..Default::default()
     };
 
+    let options = make_dropdown_options(dropdown_kind);
     let coord_for_view = coordinator.clone();
+    let theme_for_view = theme.clone();
     let open_task = cx.open_window(options, move |window, cx| {
-        cx.new(|cx| SodiumApp::new(theme, coord_for_view, true, generation, None, window, cx))
+        cx.new(|cx| SodiumApp::new(theme_for_view, coord_for_view, true, generation, None, window, cx))
     });
     cx.spawn(async move |cx| {
         if let Err(err) = open_task.await {
+            #[cfg(target_os = "linux")]
+            {
+                // Compositor doesn't support `zwlr_layer_shell_v1` (e.g. GNOME Mutter) —
+                // fall back gracefully to a normal floating popup window!
+                log_error(&format!(
+                    "Wayland layer_shell unavailable ({err:?}), falling back to PopUp"
+                ));
+                let fallback_opts = make_dropdown_options(WindowKind::PopUp);
+                let c2 = coordinator.clone();
+                let t2 = theme.clone();
+                let fb_task = cx.update(|cx| {
+                    cx.open_window(fallback_opts, move |window, cx| {
+                        cx.new(|cx| SodiumApp::new(t2, c2, true, generation, None, window, cx))
+                    })
+                });
+                if fb_task.await.is_ok() {
+                    return;
+                }
+            }
             log_error(&format!("dropdown open_window failed: {err:?}"));
             if coordinator.dropdown_generation.load(Ordering::Acquire) == generation {
                 coordinator.dropdown_exists.store(false, Ordering::Release);

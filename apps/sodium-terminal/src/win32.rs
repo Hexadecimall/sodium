@@ -1362,16 +1362,563 @@ mod platform {
     }
 }
 
-#[cfg(not(windows))]
+#[cfg(target_os = "macos")]
 mod platform {
+    //! Native macOS AppKit windowing (`NSWindow` level + collectionBehavior):
+    //! - Keeps pinned windows (`always_on_top`) at `NSStatusWindowLevel` (25) and
+    //!   Quick Dropdowns at `NSPopUpMenuWindowLevel` (101) with
+    //!   `NSWindowCollectionBehaviorCanJoinAllSpaces | FullScreenAuxiliary`,
+    //!   floating cleanly above normal apps, every Space, AND native full-screen apps!
+    //! - Supports instant `orderFrontRegardless` / `orderOut` and smooth screen-edge
+    //!   dropdown positioning via `NSScreen.visibleFrame`.
+
     use super::{WindowBackdrop, WindowShape};
-    pub fn extract_hwnd(_window: &gpui::Window) -> Option<isize> {
-        None
+    use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+    use std::ffi::{c_char, c_void};
+
+    type Id = *mut c_void;
+    type Sel = *mut c_void;
+
+    const NS_NORMAL_WINDOW_LEVEL: isize = 0;
+    const NS_STATUS_WINDOW_LEVEL: isize = 25;
+    const NS_POPUP_MENU_WINDOW_LEVEL: isize = 101;
+
+    const NS_COLLECTION_CAN_JOIN_ALL_SPACES: usize = 1 << 0;
+    const NS_COLLECTION_STATIONARY: usize = 1 << 4;
+    const NS_COLLECTION_IGNORES_CYCLE: usize = 1 << 6;
+    const NS_COLLECTION_FULL_SCREEN_AUXILIARY: usize = 1 << 8;
+
+    #[repr(C)]
+    #[derive(Clone, Copy, Default)]
+    struct NSPoint {
+        x: f64,
+        y: f64,
     }
-    pub fn init_window(_hwnd: isize, _aot: bool, _native: bool, _taskbar: bool) {}
+
+    #[repr(C)]
+    #[derive(Clone, Copy, Default)]
+    struct NSSize {
+        w: f64,
+        h: f64,
+    }
+
+    #[repr(C)]
+    #[derive(Clone, Copy, Default)]
+    struct NSRect {
+        origin: NSPoint,
+        size: NSSize,
+    }
+
+    #[link(name = "objc")]
+    unsafe extern "C" {
+        fn objc_getClass(name: *const c_char) -> Id;
+        fn sel_registerName(name: *const c_char) -> Sel;
+        fn objc_msgSend();
+        #[cfg(target_arch = "x86_64")]
+        fn objc_msgSend_stret();
+    }
+
+    unsafe fn sel(name: &[u8]) -> Sel {
+        unsafe { sel_registerName(name.as_ptr() as *const c_char) }
+    }
+
+    unsafe fn cls(name: &[u8]) -> Id {
+        unsafe { objc_getClass(name.as_ptr() as *const c_char) }
+    }
+
+    unsafe fn msg_id(obj: Id, s: Sel) -> Id {
+        if obj.is_null() {
+            return std::ptr::null_mut();
+        }
+        let f: unsafe extern "C" fn(Id, Sel) -> Id =
+            unsafe { std::mem::transmute(objc_msgSend as *const c_void) };
+        unsafe { f(obj, s) }
+    }
+
+    unsafe fn msg_void(obj: Id, s: Sel) {
+        if obj.is_null() {
+            return;
+        }
+        let f: unsafe extern "C" fn(Id, Sel) =
+            unsafe { std::mem::transmute(objc_msgSend as *const c_void) };
+        unsafe { f(obj, s) };
+    }
+
+    unsafe fn msg_void_id(obj: Id, s: Sel, arg: Id) {
+        if obj.is_null() {
+            return;
+        }
+        let f: unsafe extern "C" fn(Id, Sel, Id) =
+            unsafe { std::mem::transmute(objc_msgSend as *const c_void) };
+        unsafe { f(obj, s, arg) };
+    }
+
+    unsafe fn msg_void_isize(obj: Id, s: Sel, arg: isize) {
+        if obj.is_null() {
+            return;
+        }
+        let f: unsafe extern "C" fn(Id, Sel, isize) =
+            unsafe { std::mem::transmute(objc_msgSend as *const c_void) };
+        unsafe { f(obj, s, arg) };
+    }
+
+    unsafe fn msg_void_usize(obj: Id, s: Sel, arg: usize) {
+        if obj.is_null() {
+            return;
+        }
+        let f: unsafe extern "C" fn(Id, Sel, usize) =
+            unsafe { std::mem::transmute(objc_msgSend as *const c_void) };
+        unsafe { f(obj, s, arg) };
+    }
+
+    unsafe fn msg_void_bool(obj: Id, s: Sel, arg: i8) {
+        if obj.is_null() {
+            return;
+        }
+        let f: unsafe extern "C" fn(Id, Sel, i8) =
+            unsafe { std::mem::transmute(objc_msgSend as *const c_void) };
+        unsafe { f(obj, s, arg) };
+    }
+
+    unsafe fn msg_bool(obj: Id, s: Sel) -> bool {
+        if obj.is_null() {
+            return false;
+        }
+        let f: unsafe extern "C" fn(Id, Sel) -> i8 =
+            unsafe { std::mem::transmute(objc_msgSend as *const c_void) };
+        unsafe { f(obj, s) != 0 }
+    }
+
+    unsafe fn msg_usize(obj: Id, s: Sel) -> usize {
+        if obj.is_null() {
+            return 0;
+        }
+        let f: unsafe extern "C" fn(Id, Sel) -> usize =
+            unsafe { std::mem::transmute(objc_msgSend as *const c_void) };
+        unsafe { f(obj, s) }
+    }
+
+    unsafe fn msg_id_usize(obj: Id, s: Sel, idx: usize) -> Id {
+        if obj.is_null() {
+            return std::ptr::null_mut();
+        }
+        let f: unsafe extern "C" fn(Id, Sel, usize) -> Id =
+            unsafe { std::mem::transmute(objc_msgSend as *const c_void) };
+        unsafe { f(obj, s, idx) }
+    }
+
+    unsafe fn msg_rect(obj: Id, s: Sel) -> NSRect {
+        if obj.is_null() {
+            return NSRect::default();
+        }
+        #[cfg(target_arch = "aarch64")]
+        {
+            let f: unsafe extern "C" fn(Id, Sel) -> NSRect =
+                unsafe { std::mem::transmute(objc_msgSend as *const c_void) };
+            unsafe { f(obj, s) }
+        }
+        #[cfg(target_arch = "x86_64")]
+        {
+            let mut out = NSRect::default();
+            let f: unsafe extern "C" fn(*mut NSRect, Id, Sel) =
+                unsafe { std::mem::transmute(objc_msgSend_stret as *const c_void) };
+            unsafe { f(&mut out, obj, s) };
+            out
+        }
+    }
+
+    unsafe fn primary_screen_height() -> f64 {
+        let screens = unsafe { msg_id(cls(b"NSScreen\0"), sel(b"screens\0")) };
+        let count = unsafe { msg_usize(screens, sel(b"count\0")) };
+        if count == 0 {
+            return 900.0;
+        }
+        let primary = unsafe { msg_id_usize(screens, sel(b"objectAtIndex:\0"), 0) };
+        let frame = unsafe { msg_rect(primary, sel(b"frame\0")) };
+        if frame.size.h > 100.0 { frame.size.h } else { 900.0 }
+    }
+
+    unsafe fn screen_to_work_area(screen: Id) -> Option<(i32, i32, i32, i32)> {
+        if screen.is_null() {
+            return None;
+        }
+        let primary_h = unsafe { primary_screen_height() };
+        let vf = unsafe { msg_rect(screen, sel(b"visibleFrame\0")) };
+        if vf.size.w < 100.0 || vf.size.h < 100.0 {
+            return None;
+        }
+        let left = vf.origin.x.round() as i32;
+        let top = (primary_h - (vf.origin.y + vf.size.h)).round() as i32;
+        let right = (vf.origin.x + vf.size.w).round() as i32;
+        let bottom = (primary_h - vf.origin.y).round() as i32;
+        Some((left, top, right, bottom))
+    }
+
+    pub fn extract_hwnd(window: &gpui::Window) -> Option<isize> {
+        let handle = HasWindowHandle::window_handle(window).ok()?;
+        match handle.as_raw() {
+            RawWindowHandle::AppKit(h) => {
+                let ns_view = h.ns_view.as_ptr() as Id;
+                let ns_win = unsafe { msg_id(ns_view, sel(b"window\0")) };
+                if ns_win.is_null() {
+                    None
+                } else {
+                    Some(ns_win as isize)
+                }
+            }
+            _ => None,
+        }
+    }
+
+    pub fn init_window(
+        hwnd: isize,
+        always_on_top: bool,
+        _native_frame: bool,
+        show_in_taskbar: bool,
+    ) {
+        let win = hwnd as Id;
+        unsafe {
+            // Never hide pinned windows when another app activates
+            msg_void_bool(win, sel(b"setHidesOnDeactivate:\0"), 0);
+            if !show_in_taskbar {
+                // Dropdown window: float above menu bar & every Space & full-screen app!
+                msg_void_isize(win, sel(b"setLevel:\0"), NS_POPUP_MENU_WINDOW_LEVEL);
+                msg_void_usize(
+                    win,
+                    sel(b"setCollectionBehavior:\0"),
+                    NS_COLLECTION_CAN_JOIN_ALL_SPACES
+                        | NS_COLLECTION_FULL_SCREEN_AUXILIARY
+                        | NS_COLLECTION_STATIONARY
+                        | NS_COLLECTION_IGNORES_CYCLE,
+                );
+            } else {
+                set_always_on_top(hwnd, always_on_top);
+            }
+        }
+    }
+
     pub fn set_native_frame(_hwnd: isize, _native_frame: bool) {}
     pub fn set_frame_flags(_hwnd: isize, _show_caption: bool, _show_thickframe: bool) {}
-    pub fn set_always_on_top(_hwnd: isize, _always_on_top: bool) {}
+
+    pub fn set_always_on_top(hwnd: isize, always_on_top: bool) {
+        let win = hwnd as Id;
+        unsafe {
+            if always_on_top {
+                msg_void_isize(win, sel(b"setLevel:\0"), NS_STATUS_WINDOW_LEVEL);
+                msg_void_usize(
+                    win,
+                    sel(b"setCollectionBehavior:\0"),
+                    NS_COLLECTION_CAN_JOIN_ALL_SPACES | NS_COLLECTION_FULL_SCREEN_AUXILIARY,
+                );
+            } else {
+                msg_void_isize(win, sel(b"setLevel:\0"), NS_NORMAL_WINDOW_LEVEL);
+                msg_void_usize(win, sel(b"setCollectionBehavior:\0"), 0);
+            }
+        }
+    }
+
+    pub fn apply_window_shape(
+        _hwnd: isize,
+        _shape: WindowShape,
+        _backdrop: WindowBackdrop,
+        _corner_radius: f32,
+        _width_px: i32,
+        _height_px: i32,
+        _is_fullscreen: bool,
+    ) {
+    }
+    pub fn start_native_drag(_hwnd: isize) {}
+
+    pub fn get_window_rect(hwnd: isize) -> Option<(i32, i32, i32, i32)> {
+        let win = hwnd as Id;
+        if win.is_null() {
+            return None;
+        }
+        unsafe {
+            let primary_h = primary_screen_height();
+            let f = msg_rect(win, sel(b"frame\0"));
+            let left = f.origin.x.round() as i32;
+            let top = (primary_h - (f.origin.y + f.size.h)).round() as i32;
+            let right = (f.origin.x + f.size.w).round() as i32;
+            let bottom = (primary_h - f.origin.y).round() as i32;
+            Some((left, top, right, bottom))
+        }
+    }
+
+    pub fn get_cursor_pos() -> Option<(i32, i32)> {
+        None
+    }
+    pub fn is_cursor_over_hwnd(_hwnd: isize) -> bool {
+        true
+    }
+    pub fn is_left_mouse_down() -> bool {
+        false
+    }
+
+    pub fn set_window_rect(hwnd: isize, x: i32, y: i32, w: i32, h: i32) {
+        let win = hwnd as Id;
+        if win.is_null() {
+            return;
+        }
+        unsafe {
+            let primary_h = primary_screen_height();
+            let ww = w.max(360) as f64;
+            let hh = h.max(220) as f64;
+            let rect = NSRect {
+                origin: NSPoint {
+                    x: x as f64,
+                    y: primary_h - (y as f64 + hh),
+                },
+                size: NSSize { w: ww, h: hh },
+            };
+            let f: unsafe extern "C" fn(Id, Sel, NSRect, i8) =
+                std::mem::transmute(objc_msgSend as *const c_void);
+            f(win, sel(b"setFrame:display:\0"), rect, 1);
+        }
+    }
+
+    pub fn apply_backdrop(
+        _hwnd: isize,
+        _backdrop: WindowBackdrop,
+        _native_frame: bool,
+        _tint: crate::grid::Rgb,
+        _opacity: f32,
+    ) {
+    }
+    pub fn sync_dwm_colors(_hwnd: isize, _theme: &crate::config::Theme, _native_frame: bool) {}
+    pub fn get_foreground_window() -> Option<isize> {
+        None
+    }
+
+    pub fn show_and_focus(hwnd: isize, is_topmost: bool) {
+        let win = hwnd as Id;
+        if win.is_null() {
+            return;
+        }
+        unsafe {
+            if is_topmost {
+                msg_void_isize(win, sel(b"setLevel:\0"), NS_POPUP_MENU_WINDOW_LEVEL);
+            }
+            let app = msg_id(cls(b"NSApplication\0"), sel(b"sharedApplication\0"));
+            msg_void_bool(app, sel(b"activateIgnoringOtherApps:\0"), 1);
+            msg_void(win, sel(b"orderFrontRegardless\0"));
+            msg_void_id(win, sel(b"makeKeyAndOrderFront:\0"), std::ptr::null_mut());
+        }
+    }
+
+    pub fn hide_window_and_restore(hwnd: isize, _prev: Option<isize>) {
+        let win = hwnd as Id;
+        if win.is_null() {
+            return;
+        }
+        unsafe {
+            msg_void_id(win, sel(b"orderOut:\0"), std::ptr::null_mut());
+        }
+    }
+
+    pub fn is_window_visible(hwnd: isize) -> bool {
+        unsafe { msg_bool(hwnd as Id, sel(b"isVisible\0")) }
+    }
+
+    pub fn is_foreground_window(hwnd: isize) -> bool {
+        unsafe { msg_bool(hwnd as Id, sel(b"isKeyWindow\0")) }
+    }
+
+    pub fn monitor_work_area_at_cursor() -> Option<(i32, i32, i32, i32)> {
+        unsafe {
+            let screen = msg_id(cls(b"NSScreen\0"), sel(b"mainScreen\0"));
+            screen_to_work_area(screen)
+        }
+    }
+
+    pub fn monitor_work_area_for_hwnd(hwnd: isize) -> Option<(i32, i32, i32, i32)> {
+        unsafe {
+            let screen = msg_id(hwnd as Id, sel(b"screen\0"));
+            if !screen.is_null() {
+                screen_to_work_area(screen)
+            } else {
+                monitor_work_area_at_cursor()
+            }
+        }
+    }
+
+    pub fn list_wsl_distros() -> Vec<String> {
+        Vec::new()
+    }
+    pub fn is_explorer_menu_installed() -> bool {
+        false
+    }
+    pub fn set_explorer_menu(
+        _enable: bool,
+        _exe_path: &str,
+        _icon_path: Option<&str>,
+    ) -> Result<(), String> {
+        Ok(())
+    }
+    pub fn is_run_at_startup_enabled() -> bool {
+        false
+    }
+    pub fn set_run_at_startup(_enable: bool, _exe_path: &str) -> Result<(), String> {
+        Ok(())
+    }
+}
+
+#[cfg(all(not(windows), not(target_os = "macos")))]
+mod platform {
+    //! Linux windowing helpers:
+    //! - On Wayland, `main.rs` uses GPUI's native `zwlr_layer_shell_v1`
+    //!   (`WindowKind::LayerShell` with `Layer::Overlay`) so the Quick Dropdown
+    //!   floats above every window, panel, and full-screen app natively!
+    //! - On X11, dynamically loads `libX11.so.6` via `dlopen` (zero link-time
+    //!   dependency on pure-Wayland systems) and sends EWMH `_NET_WM_STATE_ABOVE`
+    //!   + `_NET_WM_STATE_STICKY` so pinned windows float above everything on
+    //!   every X11 window manager.
+
+    use super::{WindowBackdrop, WindowShape};
+    use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+    use std::ffi::{c_char, c_int, c_long, c_ulong, c_void};
+
+    const RTLD_LAZY: c_int = 1;
+    const CLIENT_MESSAGE: c_int = 33;
+    const SUBSTRUCTURE_REDIRECT_MASK: c_long = 1 << 20;
+    const SUBSTRUCTURE_NOTIFY_MASK: c_long = 1 << 19;
+
+    #[repr(C)]
+    struct XClientMessageEvent {
+        type_: c_int,
+        serial: c_ulong,
+        send_event: c_int,
+        display: *mut c_void,
+        window: c_ulong,
+        message_type: c_ulong,
+        format: c_int,
+        data: [c_long; 5],
+        _pad: [c_long; 16],
+    }
+
+    unsafe extern "C" {
+        fn dlopen(filename: *const c_char, flag: c_int) -> *mut c_void;
+        fn dlsym(handle: *mut c_void, symbol: *const c_char) -> *mut c_void;
+        fn dlclose(handle: *mut c_void) -> c_int;
+    }
+
+    fn send_x11_wm_state(xid: c_ulong, add: bool, atom1: &[u8], atom2: Option<&[u8]>) {
+        if xid == 0 {
+            return;
+        }
+        unsafe {
+            let lib = dlopen(b"libX11.so.6\0".as_ptr() as *const c_char, RTLD_LAZY);
+            if lib.is_null() {
+                return;
+            }
+            type OpenFn = unsafe extern "C" fn(*const c_char) -> *mut c_void;
+            type CloseFn = unsafe extern "C" fn(*mut c_void) -> c_int;
+            type RootFn = unsafe extern "C" fn(*mut c_void) -> c_ulong;
+            type InternFn = unsafe extern "C" fn(*mut c_void, *const c_char, c_int) -> c_ulong;
+            type SendFn = unsafe extern "C" fn(
+                *mut c_void,
+                c_ulong,
+                c_int,
+                c_long,
+                *mut XClientMessageEvent,
+            ) -> c_int;
+            type FlushFn = unsafe extern "C" fn(*mut c_void) -> c_int;
+
+            let p_open = dlsym(lib, b"XOpenDisplay\0".as_ptr() as *const c_char);
+            let p_close = dlsym(lib, b"XCloseDisplay\0".as_ptr() as *const c_char);
+            let p_root = dlsym(lib, b"XDefaultRootWindow\0".as_ptr() as *const c_char);
+            let p_intern = dlsym(lib, b"XInternAtom\0".as_ptr() as *const c_char);
+            let p_send = dlsym(lib, b"XSendEvent\0".as_ptr() as *const c_char);
+            let p_flush = dlsym(lib, b"XFlush\0".as_ptr() as *const c_char);
+
+            if !p_open.is_null()
+                && !p_close.is_null()
+                && !p_root.is_null()
+                && !p_intern.is_null()
+                && !p_send.is_null()
+                && !p_flush.is_null()
+            {
+                let x_open: OpenFn = std::mem::transmute(p_open);
+                let x_close: CloseFn = std::mem::transmute(p_close);
+                let x_root: RootFn = std::mem::transmute(p_root);
+                let x_intern: InternFn = std::mem::transmute(p_intern);
+                let x_send: SendFn = std::mem::transmute(p_send);
+                let x_flush: FlushFn = std::mem::transmute(p_flush);
+
+                let dpy = x_open(std::ptr::null());
+                if !dpy.is_null() {
+                    let root = x_root(dpy);
+                    let wm_state = x_intern(dpy, b"_NET_WM_STATE\0".as_ptr() as *const c_char, 0);
+                    let a1 = x_intern(dpy, atom1.as_ptr() as *const c_char, 0);
+                    let a2 = atom2
+                        .map(|n| x_intern(dpy, n.as_ptr() as *const c_char, 0))
+                        .unwrap_or(0);
+                    let mut ev = XClientMessageEvent {
+                        type_: CLIENT_MESSAGE,
+                        serial: 0,
+                        send_event: 1,
+                        display: dpy,
+                        window: xid,
+                        message_type: wm_state,
+                        format: 32,
+                        data: [if add { 1 } else { 0 }, a1 as c_long, a2 as c_long, 1, 0],
+                        _pad: [0; 16],
+                    };
+                    x_send(
+                        dpy,
+                        root,
+                        0,
+                        SUBSTRUCTURE_REDIRECT_MASK | SUBSTRUCTURE_NOTIFY_MASK,
+                        &mut ev,
+                    );
+                    x_flush(dpy);
+                    x_close(dpy);
+                }
+            }
+            dlclose(lib);
+        }
+    }
+
+    pub fn extract_hwnd(window: &gpui::Window) -> Option<isize> {
+        let handle = HasWindowHandle::window_handle(window).ok()?;
+        match handle.as_raw() {
+            RawWindowHandle::Xlib(h) => Some(h.window as isize),
+            RawWindowHandle::Xcb(h) => Some(h.window.get() as isize),
+            _ => None,
+        }
+    }
+
+    pub fn init_window(
+        hwnd: isize,
+        always_on_top: bool,
+        _native_frame: bool,
+        show_in_taskbar: bool,
+    ) {
+        if always_on_top {
+            set_always_on_top(hwnd, true);
+        }
+        if !show_in_taskbar {
+            send_x11_wm_state(
+                hwnd as c_ulong,
+                true,
+                b"_NET_WM_STATE_SKIP_TASKBAR\0",
+                Some(b"_NET_WM_STATE_SKIP_PAGER\0"),
+            );
+        }
+    }
+
+    pub fn set_native_frame(_hwnd: isize, _native_frame: bool) {}
+    pub fn set_frame_flags(_hwnd: isize, _show_caption: bool, _show_thickframe: bool) {}
+
+    pub fn set_always_on_top(hwnd: isize, always_on_top: bool) {
+        send_x11_wm_state(
+            hwnd as c_ulong,
+            always_on_top,
+            b"_NET_WM_STATE_ABOVE\0",
+            Some(b"_NET_WM_STATE_STICKY\0"),
+        );
+    }
+
     pub fn apply_window_shape(
         _hwnd: isize,
         _shape: WindowShape,

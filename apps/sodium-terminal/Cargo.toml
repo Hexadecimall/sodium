@@ -42,8 +42,11 @@ ureq = "3"
 gpui_platform_windows = { version = "0.3.0", default-features = false, features = ["d3d11"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
+# Enable Wayland + zwlr_layer_shell_v1 (`WindowKind::LayerShell` with `Layer::Overlay`)
+# so Sodium's dropdown/overlay floats above every window & fullscreen app on Wayland.
 # Note: gpui_platform_linux 0.3.0's `x11` feature requires an unpublished
 # `zed-xim = "=0.3.0"` crate on crates.io, so enable `wayland` cleanly by default.
+gpui = { version = "0.3.0", default-features = false, features = ["wayland"] }
 gpui_platform = { version = "0.3.0", features = ["wayland"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
