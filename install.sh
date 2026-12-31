@@ -58,7 +58,10 @@ if ! rustc_meets_min; then
     echo "Detected $CUR_VER — Sodium requires Rust 1.100.0+ (for gpui 0.3)."
     if command -v rustup >/dev/null 2>&1; then
         echo "Updating Rust toolchain via rustup..."
-        rustup update stable
+        if ! rustup update stable --no-self-update; then
+            echo "Standard rustup update failed (e.g. deprecated components) — retrying with default profile..."
+            rustup toolchain install stable --profile default --force --no-self-update || true
+        fi
         if ! rustc_meets_min; then
             export RUSTUP_TOOLCHAIN="stable"
         fi

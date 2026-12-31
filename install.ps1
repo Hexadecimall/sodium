@@ -185,7 +185,11 @@ if (-not (Test-RustcMinVersion)) {
     Write-Host "Detected '$cur' - Sodium requires Rust 1.100.0+ (for gpui 0.3)." -ForegroundColor Yellow
     if (Get-Command rustup -ErrorAction SilentlyContinue) {
         Write-Host "Updating Rust toolchain via rustup..." -ForegroundColor Cyan
-        & rustup update stable
+        & rustup update stable --no-self-update
+        if ($LASTEXITCODE -ne 0) {
+            Write-Host "Standard rustup update failed - retrying with default profile..." -ForegroundColor Yellow
+            & rustup toolchain install stable --profile default --force --no-self-update
+        }
         if (-not (Test-RustcMinVersion)) {
             $env:RUSTUP_TOOLCHAIN = "stable"
         }
