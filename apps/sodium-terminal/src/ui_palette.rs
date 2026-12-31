@@ -113,6 +113,7 @@ pub fn render_command_palette(
                 div()
                     .id(SharedString::from(format!("pal-item-{idx}")))
                     .px(px(10.0))
+                    .pl(px(if is_sel { 13.0 } else { 10.0 }))
                     .py(px(5.5))
                     .rounded(px(5.0))
                     .cursor_pointer()
@@ -121,6 +122,13 @@ pub fn render_command_palette(
                     } else {
                         gpui::transparent_black()
                     })
+                    .border_l_2()
+                    .border_color(if is_sel {
+                        t.accent.to_hsla(0.95 * p * page_p)
+                    } else {
+                        gpui::transparent_black()
+                    })
+                    .active(|s| s.bg(t.accent.to_hsla(0.42 * p * page_p)))
                     .flex()
                     .items_center()
                     .justify_between()

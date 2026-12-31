@@ -179,12 +179,14 @@ pub struct Grid {
     pub mouse_mode: Option<MouseMode>,
     pub mouse_sgr: bool,
     pub app_cursor_keys: bool,
+    pub auto_wrap: bool,
     pub cursor_visible: bool,
     pub synchronized_update: bool,
     pub title: Option<String>,
     pub bell_count: u64,
     pub pending_color_changes: Vec<DynamicColorChange>,
     palette_256_overrides: [Option<Rgb>; 256],
+    last_narrow_cell: Option<(usize, usize)>,
 }
 
 impl Grid {
@@ -236,12 +238,14 @@ impl Grid {
             mouse_mode: None,
             mouse_sgr: false,
             app_cursor_keys: false,
+            auto_wrap: true,
             cursor_visible: true,
             synchronized_update: false,
             title: None,
             bell_count: 0,
             pending_color_changes: Vec::new(),
             palette_256_overrides: [None; 256],
+            last_narrow_cell: None,
         }
     }
 
@@ -279,6 +283,8 @@ impl Grid {
         self.cursor_row = 0;
         self.cursor_col = 0;
         self.pending_wrap = false;
+        self.auto_wrap = true;
+        self.last_narrow_cell = None;
         self.scroll_top = 0;
         self.scroll_bottom = self.rows.saturating_sub(1);
         self.mouse_mode = None;
@@ -493,6 +499,8 @@ impl Grid {
         self.cursor_row = 0;
         self.cursor_col = 0;
         self.pending_wrap = false;
+        self.auto_wrap = true;
+        self.last_narrow_cell = None;
         self.scroll_top = 0;
         self.scroll_bottom = self.rows.saturating_sub(1);
     }
@@ -567,49 +575,84 @@ impl Grid {
     }
 
     pub fn print(&mut self, c: char) {
+        // Unicode Variation Selector-16 (`U+FE0F`) promotes a preceding narrow
+        // emoji-capable symbol (`⚙`, `⏱`, `⚠`, `☀`, `❄`, `✈`, `❤`, etc.) to
+        // 2-cell Emoji Presentation so it never overlaps the next character!
+        if c == '\u{FE0F}' {
+            if let Some((r, col)) = self.last_narrow_cell.take() {
+                if r == self.cursor_row && col + 1 < self.cols {
+                    let prev_c = self.cells[r * self.cols + col].c;
+                    if is_vs16_emoji_symbol(prev_c) {
+                        self.clear_wide_partner(r, col + 1);
+                        let cont_idx = r * self.cols + col + 1;
+                        self.cells[cont_idx] = self.current_attrs_cell('\0');
+                        if col + 2 >= self.cols {
+                            self.cursor_col = self.cols.saturating_sub(1);
+                            self.pending_wrap = self.auto_wrap;
+                        } else {
+                            self.cursor_col = col + 2;
+                        }
+                    }
+                }
+            }
+            return;
+        }
+
         let raw_width = unicode_width::UnicodeWidthChar::width(c).unwrap_or(1);
-        // Zero-width characters (combining marks, variation selectors U+FE0F,
-        // ZWJ U+200D) must not advance the cursor or shift TUI borders.
+        // Zero-width characters (combining marks, VS15, ZWJ U+200D) must not
+        // advance the cursor or shift TUI borders.
         if raw_width == 0 {
             return;
         }
         let width = raw_width.min(2);
         self.last_printed = Some(c);
+        self.last_narrow_cell = None;
 
         if self.pending_wrap {
             self.pending_wrap = false;
-            self.cursor_col = 0;
-            self.newline();
+            if self.auto_wrap {
+                self.cursor_col = 0;
+                self.newline();
+            }
         }
         if width == 2 && self.cursor_col + 1 >= self.cols {
-            self.clear_wide_partner(self.cursor_row, self.cursor_col);
-            let idx = self.idx(self.cursor_row, self.cursor_col);
-            self.cells[idx] = self.erase_cell();
-            self.cursor_col = 0;
-            self.newline();
+            if self.auto_wrap {
+                self.clear_wide_partner(self.cursor_row, self.cursor_col);
+                let idx = self.idx(self.cursor_row, self.cursor_col);
+                self.cells[idx] = self.erase_cell();
+                self.cursor_col = 0;
+                self.newline();
+            } else {
+                return;
+            }
         }
 
-        self.clear_wide_partner(self.cursor_row, self.cursor_col);
-        let idx = self.idx(self.cursor_row, self.cursor_col);
+        let write_row = self.cursor_row;
+        let write_col = self.cursor_col;
+        self.clear_wide_partner(write_row, write_col);
+        let idx = self.idx(write_row, write_col);
         self.cells[idx] = self.current_attrs_cell(c);
 
         if width == 2 {
-            if self.cursor_col + 1 < self.cols {
-                self.clear_wide_partner(self.cursor_row, self.cursor_col + 1);
-                let next_idx = self.idx(self.cursor_row, self.cursor_col + 1);
+            if write_col + 1 < self.cols {
+                self.clear_wide_partner(write_row, write_col + 1);
+                let next_idx = self.idx(write_row, write_col + 1);
                 self.cells[next_idx] = self.current_attrs_cell('\0');
             }
-            if self.cursor_col + 2 >= self.cols {
+            if write_col + 2 >= self.cols {
                 self.cursor_col = self.cols.saturating_sub(1);
-                self.pending_wrap = true;
+                self.pending_wrap = self.auto_wrap;
             } else {
-                self.cursor_col += 2;
+                self.cursor_col = write_col + 2;
             }
-        } else if self.cursor_col + 1 >= self.cols {
-            self.cursor_col = self.cols.saturating_sub(1);
-            self.pending_wrap = true;
         } else {
-            self.cursor_col += 1;
+            self.last_narrow_cell = Some((write_row, write_col));
+            if write_col + 1 >= self.cols {
+                self.cursor_col = self.cols.saturating_sub(1);
+                self.pending_wrap = self.auto_wrap;
+            } else {
+                self.cursor_col = write_col + 1;
+            }
         }
     }
 
@@ -1092,6 +1135,33 @@ impl Grid {
     }
 }
 
+/// Returns `true` for Unicode symbols/emoji whose text-default `unicode_width`
+/// is 1 (e.g. `⏱` U+23F1, `⚙` U+2699, `⚠` U+26A0, `☀` U+2600, `❄` U+2744, `✈`
+/// U+2708, `❤` U+2764), which widen to 2 cells under VS16 (`U+FE0F`) and must
+/// use VS15 (`U+FE0E`) when constrained to a single column.
+pub fn is_vs16_emoji_symbol(c: char) -> bool {
+    let cp = c as u32;
+    matches!(
+        cp,
+        0x231A..=0x231B
+            | 0x23E9..=0x23FA
+            | 0x25AA..=0x25AB
+            | 0x25B6
+            | 0x25C0
+            | 0x25FB..=0x25FE
+            | 0x2600..=0x27BF
+            | 0x2934..=0x2935
+            | 0x2B05..=0x2B07
+            | 0x2B1B..=0x2B1C
+            | 0x2B50
+            | 0x2B55
+            | 0x3030
+            | 0x303D
+            | 0x3297
+            | 0x3299
+    )
+}
+
 fn reflow(
     old: &[Cell],
     old_cols: usize,
@@ -1107,4 +1177,34 @@ fn reflow(
         }
     }
     new_cells
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn vs16_widens_emoji_symbol_to_two_cells() {
+        let mut g = Grid::new(20, 4, Theme::default());
+        g.print('⚙');
+        g.print('\u{FE0F}');
+        g.print('0');
+        assert_eq!(g.cell(0, 0).c, '⚙');
+        assert_eq!(g.cell(0, 1).c, '\0');
+        assert_eq!(g.cell(0, 2).c, '0');
+        assert_eq!(g.cursor_col, 3);
+    }
+
+    #[test]
+    fn decawm_disabled_clamps_to_last_column_without_scrolling() {
+        let mut g = Grid::new(4, 2, Theme::default());
+        g.auto_wrap = false;
+        g.cursor_to(1, 0);
+        for ch in ['a', 'b', 'c', 'd', 'e'] {
+            g.print(ch);
+        }
+        assert_eq!(g.cursor_row, 1);
+        assert_eq!(g.cell(1, 3).c, 'e');
+        assert_eq!(g.scrollback.len(), 0);
+    }
 }

@@ -10,6 +10,7 @@ members = [
     "crates/coreutils/mv",
     "crates/coreutils/rm",
     "apps/sodium-terminal",
+    "apps/sodium-cli",
 ]
 
 [workspace.package]

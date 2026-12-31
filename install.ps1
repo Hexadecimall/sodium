@@ -175,9 +175,9 @@ Push-Location $RepoRoot
 [System.IO.Directory]::SetCurrentDirectory($RepoRoot)
 try {
     if ($TerminalOnly) {
-        $termArgs = @("build", "--release", "--manifest-path", $ManifestPath, "-p", "sodium-terminal")
-        if ($UiAccess) { $termArgs += @("--features", "uiaccess") }
-        Write-Host "`nBuilding sodium-terminal (release$(if ($UiAccess) { ', uiaccess' }))..." -ForegroundColor Cyan
+        $termArgs = @("build", "--release", "--manifest-path", $ManifestPath, "-p", "sodium-terminal", "-p", "sodium-cli")
+        if ($UiAccess) { $termArgs += @("--features", "sodium-terminal/uiaccess") }
+        Write-Host "`nBuilding sodium-terminal + sodium CLI (release$(if ($UiAccess) { ', uiaccess' }))..." -ForegroundColor Cyan
         & cargo @termArgs
         if ($LASTEXITCODE -ne 0) { throw "cargo build failed" }
     } elseif ($UiAccess) {
@@ -198,9 +198,12 @@ try {
 }
 
 $ReleaseDir = Join-Path $RepoRoot "target\release"
-$WorkspaceBins = @("sodium-terminal.exe", "ls.exe", "cat.exe", "pwd.exe", "echo.exe", "cp.exe", "mv.exe", "rm.exe")
+$WorkspaceBins = @("sodium-terminal.exe", "sodium.exe", "ls.exe", "cat.exe", "pwd.exe", "echo.exe", "cp.exe", "mv.exe", "rm.exe")
 if ($TerminalOnly) {
-    $Exes = @(Get-Item -Path (Join-Path $ReleaseDir "sodium-terminal.exe"))
+    $Exes = @("sodium-terminal.exe", "sodium.exe") |
+        ForEach-Object { Join-Path $ReleaseDir $_ } |
+        Where-Object { Test-Path $_ } |
+        ForEach-Object { Get-Item $_ }
 } else {
     $Exes = $WorkspaceBins |
         ForEach-Object { Join-Path $ReleaseDir $_ } |
@@ -278,11 +281,13 @@ if ($envKey) {
     }
 }
 
-# --- Start Menu shortcut, CLI shim, and Explorer "Open in Sodium" menu ---
+# --- Start Menu shortcut, clean old shim, and Explorer "Open in Sodium" menu ---
 if (Test-Path $TerminalExe) {
-    # Short `sodium` launcher shim so `sodium`, `sodium -p ubuntu`, `sodium -d .` work everywhere.
-    $ShimPath = Join-Path $BinDir "sodium.cmd"
-    "@echo off`r`nstart `"`" `"%~dp0sodium-terminal.exe`" %*`r`n" | Set-Content -Path $ShimPath -Encoding ASCII
+    # Remove legacy sodium.cmd shim now that native sodium.exe is installed!
+    $OldShim = Join-Path $BinDir "sodium.cmd"
+    if (Test-Path $OldShim) {
+        Remove-Item -Path $OldShim -Force -ErrorAction SilentlyContinue
+    }
 
     # Explorer right-click "Open in Sodium" (per-user HKCU, zero admin needed).
     $IconForMenu = if (Test-Path $IconDest) { $IconDest } else { $TerminalExe }

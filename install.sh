@@ -102,14 +102,14 @@ echo "Installing to $BIN_DIR"
 
 if [[ "$TERMINAL_ONLY" -eq 1 ]]; then
     echo
-    echo "Building sodium-terminal (release)..."
-    (cd "$REPO_ROOT" && cargo build --release --manifest-path "$REPO_ROOT/Cargo.toml" -p sodium-terminal)
-    WORKSPACE_BINS=("sodium-terminal")
+    echo "Building sodium-terminal + sodium CLI (release)..."
+    (cd "$REPO_ROOT" && cargo build --release --manifest-path "$REPO_ROOT/Cargo.toml" -p sodium-terminal -p sodium-cli)
+    WORKSPACE_BINS=("sodium-terminal" "sodium")
 else
     echo
     echo "Building sodium (release, whole workspace)..."
     (cd "$REPO_ROOT" && cargo build --release --manifest-path "$REPO_ROOT/Cargo.toml" --workspace)
-    WORKSPACE_BINS=("sodium-terminal" "ls" "cat" "pwd" "echo" "cp" "mv" "rm")
+    WORKSPACE_BINS=("sodium-terminal" "sodium" "ls" "cat" "pwd" "echo" "cp" "mv" "rm")
 fi
 
 RELEASE_DIR="$REPO_ROOT/target/release"
@@ -140,8 +140,8 @@ if [[ "$found_any" -eq 0 ]]; then
     exit 1
 fi
 
-# Convenience `sodium` symlink so `sodium`, `sodium -p zsh`, `sodium -d .` work everywhere.
-if [[ -x "$TERMINAL_BIN" ]]; then
+# Ensure `sodium` CLI is present (native binary installed above, or symlink fallback).
+if [[ ! -x "$BIN_DIR/sodium" && -x "$TERMINAL_BIN" ]]; then
     ln -sf "$TERMINAL_BIN" "$BIN_DIR/sodium"
     echo "  + sodium -> sodium-terminal"
 fi

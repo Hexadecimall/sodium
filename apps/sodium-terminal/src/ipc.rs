@@ -20,6 +20,7 @@ pub enum IpcRequest {
         command: Option<(String, Vec<String>)>,
     },
     ToggleDropdown,
+    ReloadConfig,
     Quit,
 }
 
@@ -28,6 +29,7 @@ impl IpcRequest {
         let val = match self {
             Self::Ping => serde_json::json!({ "action": "ping" }),
             Self::ToggleDropdown => serde_json::json!({ "action": "toggle_dropdown" }),
+            Self::ReloadConfig => serde_json::json!({ "action": "reload_config" }),
             Self::Quit => serde_json::json!({ "action": "quit" }),
             Self::Open {
                 dir,
@@ -53,6 +55,7 @@ impl IpcRequest {
         match v.get("action")?.as_str()? {
             "ping" => Some(Self::Ping),
             "toggle_dropdown" => Some(Self::ToggleDropdown),
+            "reload_config" => Some(Self::ReloadConfig),
             "quit" => Some(Self::Quit),
             "open" => {
                 let dir = v

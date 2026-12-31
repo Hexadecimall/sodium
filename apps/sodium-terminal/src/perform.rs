@@ -76,6 +76,7 @@ impl<'a> VtePerform for Perform<'a> {
                     }
                     Some(1006) => self.grid.mouse_sgr = enable,
                     Some(1) => self.grid.app_cursor_keys = enable,
+                    Some(7) => self.grid.auto_wrap = enable,
                     Some(25) => self.grid.cursor_visible = enable,
                     Some(2026) => self.grid.synchronized_update = enable,
                     _ => {}

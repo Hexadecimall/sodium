@@ -287,6 +287,8 @@ pub struct SettingsState {
     pub status_message: Option<String>,
     pub anim_progress: f32,
     pub tab_anim: f32,
+    /// Per-toggle sliding switch animations (`id -> (current_0_to_1, target_0_or_1)`).
+    pub toggle_anims: std::cell::RefCell<std::collections::HashMap<&'static str, (f32, f32)>>,
 }
 
 impl SettingsState {
@@ -349,9 +351,24 @@ impl SettingsState {
         self.open || self.anim_progress > 0.01
     }
 
+    pub fn toggle_progress(&self, id: &'static str, on: bool) -> f32 {
+        let target = if on { 1.0 } else { 0.0 };
+        let mut map = self.toggle_anims.borrow_mut();
+        let entry = map.entry(id).or_insert((target, target));
+        entry.1 = target;
+        entry.0
+    }
+
     pub fn is_animating(&self) -> bool {
         let target = if self.open { 1.0 } else { 0.0 };
-        (self.anim_progress - target).abs() > 0.005 || (1.0 - self.tab_anim).abs() > 0.005
+        let toggles_moving = self
+            .toggle_anims
+            .borrow()
+            .values()
+            .any(|&(cur, tgt)| (cur - tgt).abs() > 0.005);
+        toggles_moving
+            || (self.anim_progress - target).abs() > 0.005
+            || (1.0 - self.tab_anim).abs() > 0.005
     }
 
     pub fn tick_anim(&mut self, dt_secs: f32) -> bool {
@@ -374,6 +391,17 @@ impl SettingsState {
                 self.tab_anim = 1.0;
             }
             changed = true;
+        }
+        let toggle_step = 1.0 - (-24.0 * dt_secs).exp();
+        for (cur, tgt) in self.toggle_anims.borrow_mut().values_mut() {
+            let d = *tgt - *cur;
+            if d.abs() > 0.004 {
+                *cur = (*cur + d * toggle_step).clamp(0.0, 1.0);
+                if (*tgt - *cur).abs() <= 0.006 {
+                    *cur = *tgt;
+                }
+                changed = true;
+            }
         }
         changed
     }

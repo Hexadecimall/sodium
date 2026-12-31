@@ -1847,6 +1847,61 @@ pub fn find_profile(theme: &Theme, query: &str) -> Option<TerminalProfile> {
         .cloned()
 }
 
+fn same_shell_exe(a: &str, b: &str) -> bool {
+    let norm = |s: &str| {
+        let trimmed = s.trim().trim_matches('"');
+        if cfg!(windows) {
+            trimmed.to_ascii_lowercase()
+        } else {
+            trimmed.to_string()
+        }
+    };
+    let na = norm(a);
+    let nb = norm(b);
+    if na == nb {
+        return true;
+    }
+    let stem = |s: &str| {
+        std::path::Path::new(s)
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or(s)
+            .to_string()
+    };
+    stem(&na) == stem(&nb)
+}
+
+/// Returns the ID of the discovered/custom profile that matches the active
+/// default shell (exact command+args match first, then executable match).
+pub fn active_default_profile_id(theme: &Theme, profiles: &[TerminalProfile]) -> Option<String> {
+    let (def_cmd, def_args) = theme.resolved_shell();
+    if let Some(exact) = profiles.iter().find(|p| {
+        p.id != "default" && same_shell_exe(&def_cmd, &p.command) && def_args == p.args
+    }) {
+        return Some(exact.id.clone());
+    }
+    profiles
+        .iter()
+        .find(|p| p.id != "default" && same_shell_exe(&def_cmd, &p.command))
+        .map(|p| p.id.clone())
+}
+
+/// Human-readable `(profile_name, full_command_line)` for the active default shell.
+pub fn default_profile_summary(theme: &Theme, profiles: &[TerminalProfile]) -> (String, String) {
+    let (def_cmd, def_args) = theme.resolved_shell();
+    let full_cmd = if def_args.is_empty() {
+        def_cmd.clone()
+    } else {
+        format!("{def_cmd} {}", def_args.join(" "))
+    };
+    if let Some(id) = active_default_profile_id(theme, profiles) {
+        if let Some(p) = profiles.iter().find(|p| p.id == id) {
+            return (p.label.clone(), full_cmd);
+        }
+    }
+    (theme.shell_profile.label().to_string(), full_cmd)
+}
+
 pub fn config_path() -> PathBuf {
     let home = std::env::var_os("USERPROFILE")
         .or_else(|| std::env::var_os("HOME"))

@@ -3158,6 +3158,14 @@ impl SodiumApp {
                     } else {
                         gpui::transparent_black()
                     })
+                    .hover(move |s| {
+                        if selected {
+                            s.border_color(t.accent.to_hsla(0.88))
+                        } else {
+                            s.bg(t.foreground.to_hsla(0.08))
+                        }
+                    })
+                    .active(|s| s.opacity(0.86))
                     .flex()
                     .items_center()
                     .gap(px(6.0))
@@ -3208,6 +3216,8 @@ impl SodiumApp {
                     .py(px(2.0))
                     .rounded(px(5.0))
                     .cursor_pointer()
+                    .hover(|s| s.bg(t.foreground.to_hsla(0.12)).text_color(fg))
+                    .active(|s| s.bg(t.accent.to_hsla(0.30)).opacity(0.85))
                     .text_size(px(13.0))
                     .text_color(fg_dim)
                     .on_mouse_down(
@@ -3232,10 +3242,12 @@ impl SodiumApp {
             .child(
                 div()
                     .id("new-tab-profile-btn")
-                    .px(px(5.0))
+                    .px(px(6.0))
                     .py(px(2.0))
                     .rounded(px(5.0))
                     .cursor_pointer()
+                    .hover(|s| s.bg(t.foreground.to_hsla(0.12)).text_color(fg))
+                    .active(|s| s.bg(t.accent.to_hsla(0.30)).opacity(0.85))
                     .text_size(px(11.0))
                     .text_color(fg_dim)
                     .on_mouse_down(
@@ -4126,7 +4138,7 @@ impl SodiumApp {
                         });
                     };
 
-                    for &(cell, _) in &row_cells[..=end_col] {
+                    for (col_idx, &(cell, _)) in row_cells[..=end_col].iter().enumerate() {
                         // Emit `' '` for wide-char continuation (`'\0'`) so GPUI's
                         // `force_width` advances by 2 cells instead of collapsing
                         // wide characters into 1 column!
@@ -4146,8 +4158,18 @@ impl SodiumApp {
                             cell.underline,
                             cell.strikethrough,
                         );
-                        let char_len = ch_out.len_utf8();
+                        let next_is_cont = row_cells
+                            .get(col_idx + 1)
+                            .is_some_and(|(nc, _)| nc.c == '\0');
+                        let before_len = line_str.len();
                         line_str.push(ch_out);
+                        if crate::grid::is_vs16_emoji_symbol(ch_out) {
+                            // Match presentation selector to allocated cell width:
+                            // 2 cells -> VS16 emoji; 1 cell -> VS15 crisp narrow glyph
+                            // so `⚙ 0` / `⏱ 6s` never collide with adjacent text!
+                            line_str.push(if next_is_cont { '\u{FE0F}' } else { '\u{FE0E}' });
+                        }
+                        let char_len = line_str.len() - before_len;
 
                         if cur_style == Some(style) {
                             cur_len += char_len;
@@ -4610,6 +4632,11 @@ fn main() {
                             }
                             ipc::IpcRequest::ToggleDropdown => {
                                 spawn_dropdown_window(bg_coord.clone(), cx);
+                            }
+                            ipc::IpcRequest::ReloadConfig => {
+                                let loaded = Theme::load_or_create_default();
+                                win32::winkey::set_dropdown_hotkey(&loaded.dropdown_hotkey);
+                                bg_coord.publish_theme(&loaded);
                             }
                             ipc::IpcRequest::Quit => {
                                 cx.quit();

@@ -173,6 +173,7 @@ pub fn render_settings_studio(
             div()
                 .id(SharedString::from(format!("settings-tab-{}", tab.label())))
                 .px(px(9.0))
+                .pl(px(if selected { 11.0 } else { 9.0 }))
                 .py(px(6.0))
                 .rounded(px(6.0))
                 .cursor_pointer()
@@ -181,6 +182,20 @@ pub fn render_settings_studio(
                 } else {
                     gpui::transparent_black()
                 })
+                .border_l_2()
+                .border_color(if selected {
+                    t.accent.to_hsla(0.92)
+                } else {
+                    gpui::transparent_black()
+                })
+                .hover(move |s| {
+                    if selected {
+                        s.bg(t.accent.to_hsla(0.30))
+                    } else {
+                        s.bg(t.foreground.to_hsla(0.08)).pl(px(11.0))
+                    }
+                })
+                .active(move |s| s.bg(t.accent.to_hsla(0.36)))
                 .text_color(if selected { fg } else { fg_dim })
                 .text_size(px(12.5))
                 .on_mouse_down(
@@ -188,6 +203,8 @@ pub fn render_settings_studio(
                     cx.listener(move |this, _, window, cx| {
                         commit_settings_text_input(this, window, cx);
                         this.settings.select_tab(tab);
+                        this.anim_wake_flag
+                            .store(true, std::sync::atomic::Ordering::Release);
                         cx.notify();
                     }),
                 )
@@ -212,6 +229,11 @@ pub fn render_settings_studio(
                     .bg(card_bg)
                     .border_1()
                     .border_color(card_border)
+                    .hover(|s| {
+                        s.bg(t.foreground.to_hsla(0.12))
+                            .border_color(t.foreground.to_hsla(0.28))
+                    })
+                    .active(|s| s.bg(t.foreground.to_hsla(0.18)).opacity(0.88))
                     .text_size(px(11.5))
                     .text_color(fg_dim)
                     .cursor_pointer()
@@ -232,6 +254,13 @@ pub fn render_settings_studio(
                     .py(px(5.0))
                     .rounded(px(5.0))
                     .bg(t.accent.to_hsla(0.24))
+                    .border_1()
+                    .border_color(t.accent.to_hsla(0.55))
+                    .hover(|s| {
+                        s.bg(t.accent.to_hsla(0.36))
+                            .border_color(t.accent.to_hsla(0.90))
+                    })
+                    .active(|s| s.bg(t.accent.to_hsla(0.46)).opacity(0.88))
                     .text_size(px(12.0))
                     .text_color(fg)
                     .cursor_pointer()
@@ -341,40 +370,53 @@ fn label(text: &str, t: &Theme) -> gpui::Div {
 fn toggle_pill(
     id: &'static str,
     on: bool,
-    t: &Theme,
+    app: &SodiumApp,
     on_click: impl Fn(&mut SodiumApp, &mut Window, &mut Context<SodiumApp>) + 'static,
     cx: &mut Context<SodiumApp>,
 ) -> gpui::Stateful<gpui::Div> {
+    let t = &app.theme;
+    let pos = app.settings.toggle_progress(id, on).clamp(0.0, 1.0);
+    let track_bg = t
+        .background
+        .blend(t.foreground, 0.14)
+        .blend(t.accent, pos * 0.72)
+        .to_hsla(0.95);
+    let track_border = t
+        .foreground
+        .blend(t.accent, pos)
+        .to_hsla(0.22 + pos * 0.65);
+    let knob_bg = t.foreground.blend(Rgb(255, 255, 255), 0.35 + pos * 0.5).to_hsla(0.98);
+    let accent_hover = t.accent.to_hsla(0.95);
+
     div()
         .id(id)
-        .px(px(11.0))
-        .py(px(4.0))
+        .w(px(38.0))
+        .h(px(20.0))
         .rounded(px(999.0))
         .cursor_pointer()
-        .bg(if on {
-            t.accent.to_hsla(0.30)
-        } else {
-            t.foreground.to_hsla(0.08)
-        })
+        .flex()
+        .items_center()
+        .bg(track_bg)
         .border_1()
-        .border_color(if on {
-            t.accent.to_hsla(0.75)
-        } else {
-            t.foreground.to_hsla(0.16)
-        })
-        .text_size(px(11.0))
-        .text_color(if on {
-            t.accent.to_hsla(1.0)
-        } else {
-            t.foreground.to_hsla(0.62)
-        })
+        .border_color(track_border)
+        .hover(move |s| s.border_color(accent_hover))
+        .active(|s| s.opacity(0.84))
         .on_mouse_down(
             MouseButton::Left,
             cx.listener(move |this, _, window, cx| {
+                this.anim_wake_flag
+                    .store(true, std::sync::atomic::Ordering::Release);
                 on_click(this, window, cx);
             }),
         )
-        .child(if on { "On" } else { "Off" })
+        .child(
+            div()
+                .ml(px(2.0 + pos * 18.0))
+                .w(px(14.0))
+                .h(px(14.0))
+                .rounded(px(999.0))
+                .bg(knob_bg),
+        )
 }
 
 fn step_btn(
@@ -384,6 +426,9 @@ fn step_btn(
     on_click: impl Fn(&mut SodiumApp, &mut Window, &mut Context<SodiumApp>) + 'static,
     cx: &mut Context<SodiumApp>,
 ) -> gpui::Stateful<gpui::Div> {
+    let hover_bg = t.accent.to_hsla(0.22);
+    let hover_border = t.accent.to_hsla(0.70);
+    let active_bg = t.accent.to_hsla(0.36);
     div()
         .id(SharedString::from(id))
         .px(px(9.0))
@@ -393,6 +438,8 @@ fn step_btn(
         .bg(t.foreground.to_hsla(0.08))
         .border_1()
         .border_color(t.foreground.to_hsla(0.16))
+        .hover(move |s| s.bg(hover_bg).border_color(hover_border))
+        .active(move |s| s.bg(active_bg).opacity(0.86))
         .text_size(px(12.0))
         .text_color(t.foreground.to_hsla(0.95))
         .on_mouse_down(
@@ -639,6 +686,11 @@ fn render_themes_tab(app: &SodiumApp, cx: &mut Context<SodiumApp>) -> AnyElement
                         .bg(t.accent.to_hsla(0.28))
                         .border_1()
                         .border_color(t.accent.to_hsla(0.75))
+                        .hover(|s| {
+                            s.bg(t.accent.to_hsla(0.42))
+                                .border_color(t.accent.to_hsla(0.95))
+                        })
+                        .active(|s| s.bg(t.accent.to_hsla(0.54)).opacity(0.86))
                         .text_size(px(11.5))
                         .text_color(t.foreground.to_hsla(1.0))
                         .on_mouse_down(
@@ -935,7 +987,7 @@ fn render_window_shape_tab(app: &SodiumApp, cx: &mut Context<SodiumApp>) -> AnyE
         .child(
             row_card(t)
                 .child(label("Always on Top", t))
-                .child(toggle_pill("toggle-aot", t.always_on_top, t, |this, w, cx| {
+                .child(toggle_pill("toggle-aot", t.always_on_top, app, |this, w, cx| {
                     let mut next = this.theme.clone();
                     next.always_on_top = !next.always_on_top;
                     this.apply_theme(next, true, w, cx);
@@ -1012,7 +1064,7 @@ fn render_window_shape_tab(app: &SodiumApp, cx: &mut Context<SodiumApp>) -> AnyE
         .child(
             row_card(t)
                 .child(label("Dropdown Auto-Hide", t))
-                .child(toggle_pill("toggle-dd-auto", t.dropdown_autohide, t, |this, w, cx| {
+                .child(toggle_pill("toggle-dd-auto", t.dropdown_autohide, app, |this, w, cx| {
                     let mut next = this.theme.clone();
                     next.dropdown_autohide = !next.dropdown_autohide;
                     this.apply_theme(next, true, w, cx);
@@ -1021,7 +1073,7 @@ fn render_window_shape_tab(app: &SodiumApp, cx: &mut Context<SodiumApp>) -> AnyE
         .child(
             row_card(t)
                 .child(label("Keep Running in Background", t))
-                .child(toggle_pill("toggle-bg-daemon", t.keep_in_background, t, |this, w, cx| {
+                .child(toggle_pill("toggle-bg-daemon", t.keep_in_background, app, |this, w, cx| {
                     let mut next = this.theme.clone();
                     next.keep_in_background = !next.keep_in_background;
                     this.apply_theme(next, true, w, cx);
@@ -1215,7 +1267,7 @@ fn render_typography_tab(app: &SodiumApp, cx: &mut Context<SodiumApp>) -> AnyEle
         .child(
             row_card(t)
                 .child(label("Ligatures", t))
-                .child(toggle_pill("toggle-lig", t.ligatures, t, |this, w, cx| {
+                .child(toggle_pill("toggle-lig", t.ligatures, app, |this, w, cx| {
                     let mut next = this.theme.clone();
                     next.ligatures = !next.ligatures;
                     this.apply_theme(next, true, w, cx);
@@ -1224,7 +1276,7 @@ fn render_typography_tab(app: &SodiumApp, cx: &mut Context<SodiumApp>) -> AnyEle
         .child(
             row_card(t)
                 .child(label("Bold is Bright", t))
-                .child(toggle_pill("toggle-bib", t.bold_is_bright, t, |this, w, cx| {
+                .child(toggle_pill("toggle-bib", t.bold_is_bright, app, |this, w, cx| {
                     let mut next = this.theme.clone();
                     next.bold_is_bright = !next.bold_is_bright;
                     this.apply_theme(next, true, w, cx);
@@ -1239,7 +1291,7 @@ fn render_typography_tab(app: &SodiumApp, cx: &mut Context<SodiumApp>) -> AnyEle
                         .flex()
                         .items_center()
                         .gap(px(6.0))
-                        .child(toggle_pill("toggle-blink", t.cursor_blink, t, |this, w, cx| {
+                        .child(toggle_pill("toggle-blink", t.cursor_blink, app, |this, w, cx| {
                             let mut next = this.theme.clone();
                             next.cursor_blink = !next.cursor_blink;
                             this.apply_theme(next, true, w, cx);
@@ -1378,8 +1430,61 @@ fn render_shell_tab(app: &SodiumApp, cx: &mut Context<SodiumApp>) -> AnyElement 
 
     // Discovered + Custom Terminal Profiles (Ubuntu/WSL, Git Bash, PowerShell 7, CMD, Ark, custom)
     let profiles = crate::config::discover_profiles(t);
-    let mut profiles_list = div().flex().flex_col().gap(px(5.0));
+    let default_profile_id = crate::config::active_default_profile_id(t, &profiles);
+    let (default_name, default_cmd_line) = crate::config::default_profile_summary(t, &profiles);
+
+    let active_default_banner = div()
+        .px(px(10.0))
+        .py(px(8.0))
+        .rounded(px(8.0))
+        .bg(t.accent.to_hsla(0.14))
+        .border_1()
+        .border_color(t.accent.to_hsla(0.60))
+        .flex()
+        .items_center()
+        .justify_between()
+        .gap(px(8.0))
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .overflow_hidden()
+                .flex()
+                .flex_col()
+                .gap(px(2.0))
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(6.0))
+                        .child(
+                            div()
+                                .text_size(px(11.0))
+                                .font_weight(gpui::FontWeight::BOLD)
+                                .text_color(t.accent.to_hsla(1.0))
+                                .child("★ ACTIVE DEFAULT"),
+                        )
+                        .child(
+                            div()
+                                .text_size(px(12.0))
+                                .font_weight(gpui::FontWeight::SEMIBOLD)
+                                .text_color(t.foreground.to_hsla(1.0))
+                                .child(default_name),
+                        ),
+                )
+                .child(
+                    div()
+                        .text_size(px(10.5))
+                        .text_color(t.foreground.to_hsla(0.68))
+                        .whitespace_nowrap()
+                        .overflow_hidden()
+                        .child(default_cmd_line),
+                ),
+        );
+
+    let mut profiles_list = div().flex().flex_col().gap(px(5.0)).child(active_default_banner);
     for prof in profiles.into_iter().filter(|p| p.id != "default") {
+        let is_default = default_profile_id.as_deref() == Some(prof.id.as_str());
         let prof_open = prof.clone();
         let prof_def = prof.clone();
         let del_slug = prof.id.strip_prefix("custom-").map(str::to_string);
@@ -1388,7 +1493,24 @@ fn render_shell_tab(app: &SodiumApp, cx: &mut Context<SodiumApp>) -> AnyElement 
         } else {
             format!("{} {}", prof.command, prof.args.join(" "))
         };
-        let row = row_card(t)
+        let row = div()
+            .flex()
+            .items_center()
+            .justify_between()
+            .px(px(10.0))
+            .py(px(7.0))
+            .rounded(px(7.0))
+            .bg(if is_default {
+                t.accent.to_hsla(0.11)
+            } else {
+                t.background.blend(t.foreground, 0.04).to_hsla(0.95)
+            })
+            .border_1()
+            .border_color(if is_default {
+                t.accent.to_hsla(0.65)
+            } else {
+                t.foreground.to_hsla(0.10)
+            })
             .child(
                 div()
                     .flex_1()
@@ -1399,10 +1521,24 @@ fn render_shell_tab(app: &SodiumApp, cx: &mut Context<SodiumApp>) -> AnyElement 
                     .gap(px(1.0))
                     .child(
                         div()
-                            .text_size(px(12.0))
-                            .font_weight(gpui::FontWeight::SEMIBOLD)
-                            .text_color(t.foreground.to_hsla(1.0))
-                            .child(prof.label.clone()),
+                            .flex()
+                            .items_center()
+                            .gap(px(6.0))
+                            .when(is_default, |d| {
+                                d.child(
+                                    div()
+                                        .text_size(px(10.5))
+                                        .text_color(t.accent.to_hsla(1.0))
+                                        .child("●"),
+                                )
+                            })
+                            .child(
+                                div()
+                                    .text_size(px(12.0))
+                                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                                    .text_color(t.foreground.to_hsla(1.0))
+                                    .child(prof.label.clone()),
+                            ),
                     )
                     .child(
                         div()
@@ -1429,6 +1565,11 @@ fn render_shell_tab(app: &SodiumApp, cx: &mut Context<SodiumApp>) -> AnyElement 
                             .bg(t.accent.to_hsla(0.24))
                             .border_1()
                             .border_color(t.accent.to_hsla(0.7))
+                            .hover(|s| {
+                                s.bg(t.accent.to_hsla(0.38))
+                                    .border_color(t.accent.to_hsla(0.95))
+                            })
+                            .active(|s| s.bg(t.accent.to_hsla(0.50)).opacity(0.86))
                             .text_size(px(11.0))
                             .text_color(t.foreground.to_hsla(1.0))
                             .on_mouse_down(
@@ -1449,11 +1590,37 @@ fn render_shell_tab(app: &SodiumApp, cx: &mut Context<SodiumApp>) -> AnyElement 
                             .py(px(4.0))
                             .rounded(px(5.0))
                             .cursor_pointer()
-                            .bg(t.foreground.to_hsla(0.08))
+                            .bg(if is_default {
+                                t.accent.to_hsla(0.32)
+                            } else {
+                                t.foreground.to_hsla(0.08)
+                            })
                             .border_1()
-                            .border_color(card_border)
+                            .border_color(if is_default {
+                                t.accent.to_hsla(0.90)
+                            } else {
+                                card_border
+                            })
+                            .hover(move |s| {
+                                if is_default {
+                                    s.bg(t.accent.to_hsla(0.40))
+                                } else {
+                                    s.bg(t.foreground.to_hsla(0.16))
+                                        .border_color(t.accent.to_hsla(0.65))
+                                }
+                            })
+                            .active(|s| s.opacity(0.84))
                             .text_size(px(11.0))
-                            .text_color(t.foreground.to_hsla(0.85))
+                            .font_weight(if is_default {
+                                gpui::FontWeight::SEMIBOLD
+                            } else {
+                                gpui::FontWeight::NORMAL
+                            })
+                            .text_color(if is_default {
+                                t.accent.to_hsla(1.0)
+                            } else {
+                                t.foreground.to_hsla(0.85)
+                            })
                             .on_mouse_down(
                                 MouseButton::Left,
                                 cx.listener(move |this, _, window, cx| {
@@ -1467,7 +1634,7 @@ fn render_shell_tab(app: &SodiumApp, cx: &mut Context<SodiumApp>) -> AnyElement 
                                     this.apply_theme(next, true, window, cx);
                                 }),
                             )
-                            .child("Default"),
+                            .child(if is_default { "★ Default" } else { "Set Default" }),
                     )
                     .when_some(del_slug, |d, slug| {
                         d.child(
@@ -1478,6 +1645,8 @@ fn render_shell_tab(app: &SodiumApp, cx: &mut Context<SodiumApp>) -> AnyElement 
                                 .rounded(px(5.0))
                                 .cursor_pointer()
                                 .bg(t.foreground.to_hsla(0.08))
+                                .hover(|s| s.bg(Rgb(224, 105, 126).to_hsla(0.32)))
+                                .active(|s| s.opacity(0.82))
                                 .text_size(px(11.0))
                                 .text_color(t.foreground.to_hsla(0.7))
                                 .on_mouse_down(
@@ -1653,6 +1822,11 @@ fn render_shell_tab(app: &SodiumApp, cx: &mut Context<SodiumApp>) -> AnyElement 
                         .bg(t.accent.to_hsla(0.28))
                         .border_1()
                         .border_color(t.accent.to_hsla(0.75))
+                        .hover(|s| {
+                            s.bg(t.accent.to_hsla(0.42))
+                                .border_color(t.accent.to_hsla(0.95))
+                        })
+                        .active(|s| s.bg(t.accent.to_hsla(0.54)).opacity(0.86))
                         .text_size(px(11.5))
                         .text_color(t.foreground.to_hsla(1.0))
                         .on_mouse_down(
@@ -1696,7 +1870,7 @@ fn render_shell_tab(app: &SodiumApp, cx: &mut Context<SodiumApp>) -> AnyElement 
                     .child(toggle_pill(
                         "toggle-explorer-menu",
                         explorer_on,
-                        t,
+                        app,
                         |this, _, cx| {
                             let next = !crate::win32::is_explorer_menu_installed();
                             let exe = std::env::current_exe()
@@ -1730,7 +1904,7 @@ fn render_shell_tab(app: &SodiumApp, cx: &mut Context<SodiumApp>) -> AnyElement 
                     .child(toggle_pill(
                         "toggle-run-startup",
                         startup_on,
-                        t,
+                        app,
                         |this, _, cx| {
                             let next = !crate::win32::is_run_at_startup_enabled();
                             let exe = std::env::current_exe()
@@ -1772,7 +1946,7 @@ fn render_shell_tab(app: &SodiumApp, cx: &mut Context<SodiumApp>) -> AnyElement 
         .child(
             row_card(t)
                 .child(label("Linux Syntax Mode", t))
-                .child(toggle_pill("toggle-linux-syntax", t.linux_syntax_mode, t, |this, w, cx| {
+                .child(toggle_pill("toggle-linux-syntax", t.linux_syntax_mode, app, |this, w, cx| {
                     let mut next = this.theme.clone();
                     next.linux_syntax_mode = !next.linux_syntax_mode;
                     this.apply_theme(next, true, w, cx);
@@ -1879,6 +2053,11 @@ fn render_shell_tab(app: &SodiumApp, cx: &mut Context<SodiumApp>) -> AnyElement 
                 .bg(t.accent.to_hsla(0.26))
                 .border_1()
                 .border_color(t.accent.to_hsla(0.7))
+                .hover(|s| {
+                    s.bg(t.accent.to_hsla(0.40))
+                        .border_color(t.accent.to_hsla(0.95))
+                })
+                .active(|s| s.bg(t.accent.to_hsla(0.52)).opacity(0.86))
                 .text_size(px(12.0))
                 .text_color(t.foreground.to_hsla(1.0))
                 .on_mouse_down(
@@ -1984,7 +2163,7 @@ fn render_behavior_tab(app: &SodiumApp, cx: &mut Context<SodiumApp>) -> AnyEleme
         .child(
             row_card(t)
                 .child(label("Copy on Select", t))
-                .child(toggle_pill("toggle-cos", t.copy_on_select, t, |this, w, cx| {
+                .child(toggle_pill("toggle-cos", t.copy_on_select, app, |this, w, cx| {
                     let mut next = this.theme.clone();
                     next.copy_on_select = !next.copy_on_select;
                     this.apply_theme(next, true, w, cx);
@@ -1993,7 +2172,7 @@ fn render_behavior_tab(app: &SodiumApp, cx: &mut Context<SodiumApp>) -> AnyEleme
         .child(
             row_card(t)
                 .child(label("Right-Click Paste", t))
-                .child(toggle_pill("toggle-rcp", t.right_click_paste, t, |this, w, cx| {
+                .child(toggle_pill("toggle-rcp", t.right_click_paste, app, |this, w, cx| {
                     let mut next = this.theme.clone();
                     next.right_click_paste = !next.right_click_paste;
                     this.apply_theme(next, true, w, cx);
@@ -2002,7 +2181,7 @@ fn render_behavior_tab(app: &SodiumApp, cx: &mut Context<SodiumApp>) -> AnyEleme
         .child(
             row_card(t)
                 .child(label("Visual Bell", t))
-                .child(toggle_pill("toggle-vbell", t.visual_bell, t, |this, w, cx| {
+                .child(toggle_pill("toggle-vbell", t.visual_bell, app, |this, w, cx| {
                     let mut next = this.theme.clone();
                     next.visual_bell = !next.visual_bell;
                     this.apply_theme(next, true, w, cx);

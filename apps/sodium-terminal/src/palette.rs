@@ -178,23 +178,35 @@ pub fn build_page_items(page: PalettePage, theme: &Theme) -> Vec<PaletteItem> {
                 action: PaletteAction::QuitApp,
             },
         ],
-        PalettePage::Profiles => crate::config::discover_profiles(theme)
-            .into_iter()
-            .map(|prof| {
-                let is_default = prof.id == "default";
-                let label = if prof.is_custom {
-                    format!("{}  (Custom)", prof.label)
-                } else {
-                    prof.label.clone()
-                };
-                PaletteItem {
-                    label,
-                    active: is_default,
-                    submenu: false,
-                    action: PaletteAction::NewTabWithProfile(prof),
-                }
-            })
-            .collect(),
+        PalettePage::Profiles => {
+            let profiles = crate::config::discover_profiles(theme);
+            let default_id = crate::config::active_default_profile_id(theme, &profiles);
+            let (default_name, _) = crate::config::default_profile_summary(theme, &profiles);
+            profiles
+                .into_iter()
+                .map(|prof| {
+                    let is_default_entry = prof.id == "default";
+                    let is_matching_default = default_id.as_deref() == Some(prof.id.as_str());
+                    let label = if is_default_entry {
+                        format!("Default  ({default_name})")
+                    } else if is_matching_default && prof.is_custom {
+                        format!("{}  (Default · Custom)", prof.label)
+                    } else if is_matching_default {
+                        format!("{}  (Default)", prof.label)
+                    } else if prof.is_custom {
+                        format!("{}  (Custom)", prof.label)
+                    } else {
+                        prof.label.clone()
+                    };
+                    PaletteItem {
+                        label,
+                        active: is_default_entry || is_matching_default,
+                        submenu: false,
+                        action: PaletteAction::NewTabWithProfile(prof),
+                    }
+                })
+                .collect()
+        }
         PalettePage::WindowShapes => WindowShape::ALL
             .iter()
             .map(|&shape| PaletteItem {
