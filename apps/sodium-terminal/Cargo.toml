@@ -50,7 +50,9 @@ gpui = { version = "0.3.0", default-features = false, features = ["wayland"] }
 gpui_platform = { version = "0.3.0", features = ["wayland"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
-gpui_platform = "0.3.0"
+# Use runtime Metal shader compilation so macOS builds work with stock Xcode
+# Command Line Tools (no separate `xcodebuild -downloadComponent MetalToolchain` needed).
+gpui_platform = { version = "0.3.0", features = ["runtime_shaders"] }
 
 [target.'cfg(not(any(target_os = "windows", target_os = "linux", target_os = "macos")))'.dependencies]
 gpui_platform = "0.3.0"
