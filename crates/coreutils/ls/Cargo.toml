@@ -1,0 +1,17 @@
+[package]
+name = "sodium-ls"
+description = "sodium's ls: native, colorized, multi-column directory listing"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+
+[[bin]]
+name = "ls"
+path = "src/main.rs"
+
+[dependencies]
+sodium-core.workspace = true
+clap.workspace = true
+anyhow.workspace = true

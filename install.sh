@@ -1,0 +1,224 @@
+#!/usr/bin/env bash
+# Builds sodium in release mode and installs its binaries on Linux and macOS.
+#
+# Flags:
+#   --terminal-only   Only build and install sodium-terminal
+#   --launch          Launch Sodium after installing
+#
+# Installs system-wide (/usr/local/bin) when writable or run with sudo,
+# otherwise falls back automatically to ~/.local/bin (and ~/Applications on macOS).
+
+set -euo pipefail
+
+TERMINAL_ONLY=0
+LAUNCH=0
+for arg in "$@"; do
+    case "$arg" in
+        --terminal-only) TERMINAL_ONLY=1 ;;
+        --launch) LAUNCH=1 ;;
+        -h|--help)
+            echo "Usage: ./install.sh [--terminal-only] [--launch]"
+            exit 0
+            ;;
+        *)
+            echo "Unknown option: $arg" >&2
+            exit 1
+            ;;
+    esac
+done
+
+REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+OS="$(uname -s)"
+
+is_writable() {
+    local dir="$1"
+    mkdir -p "$dir" 2>/dev/null || return 1
+    local probe="$dir/.sodium-write-test-$$"
+    ( : > "$probe" ) 2>/dev/null || return 1
+    rm -f "$probe"
+    return 0
+}
+
+if [[ "${EUID:-$(id -u)}" -eq 0 ]]; then
+    SYSTEM_WIDE=1
+    echo "Running as root — installing system-wide."
+elif is_writable "/usr/local/bin"; then
+    SYSTEM_WIDE=1
+    echo "/usr/local is writable for your account — installing system-wide (no sudo needed)."
+else
+    SYSTEM_WIDE=0
+    echo "/usr/local isn't writable without sudo — installing just for you instead."
+    echo "(Re-run with 'sudo ./install.sh' if you specifically want a system-wide install.)"
+fi
+
+if [[ "$SYSTEM_WIDE" -eq 1 ]]; then
+    BIN_DIR="/usr/local/bin"
+    DESKTOP_DIR="/usr/local/share/applications"
+    APPS_DIR="/Applications"
+else
+    BIN_DIR="$HOME/.local/bin"
+    DESKTOP_DIR="$HOME/.local/share/applications"
+    APPS_DIR="$HOME/Applications"
+fi
+
+mkdir -p "$BIN_DIR"
+echo
+echo "Installing to $BIN_DIR"
+
+if [[ "$TERMINAL_ONLY" -eq 1 ]]; then
+    echo
+    echo "Building sodium-terminal (release)..."
+    (cd "$REPO_ROOT" && cargo build --release -p sodium-terminal)
+    WORKSPACE_BINS=("sodium-terminal")
+else
+    echo
+    echo "Building sodium (release, whole workspace)..."
+    (cd "$REPO_ROOT" && cargo build --release --workspace)
+    WORKSPACE_BINS=("sodium-terminal" "ls" "cat" "pwd" "echo" "cp" "mv" "rm")
+fi
+
+RELEASE_DIR="$REPO_ROOT/target/release"
+if [[ ! -d "$RELEASE_DIR" ]]; then
+    echo "error: $RELEASE_DIR not found — did the build succeed?" >&2
+    exit 1
+fi
+
+TERMINAL_BIN="$BIN_DIR/sodium-terminal"
+if [[ -x "$TERMINAL_BIN" ]]; then
+    "$TERMINAL_BIN" --quit >/dev/null 2>&1 || true
+    sleep 0.2
+fi
+
+echo
+echo "Installing binaries to $BIN_DIR ..."
+found_any=0
+for name in "${WORKSPACE_BINS[@]}"; do
+    src="$RELEASE_DIR/$name"
+    [[ -f "$src" && -x "$src" ]] || continue
+    cp -f "$src" "$BIN_DIR/$name"
+    chmod 755 "$BIN_DIR/$name"
+    echo "  + $name"
+    found_any=1
+done
+if [[ "$found_any" -eq 0 ]]; then
+    echo "error: no expected executables found in $RELEASE_DIR" >&2
+    exit 1
+fi
+
+# Convenience `sodium` symlink so `sodium`, `sodium -p zsh`, `sodium -d .` work everywhere.
+if [[ -x "$TERMINAL_BIN" ]]; then
+    ln -sf "$TERMINAL_BIN" "$BIN_DIR/sodium"
+    echo "  + sodium -> sodium-terminal"
+fi
+
+# --- PATH (best-effort: append to the user's shell rc if not already there) ---
+if [[ "$SYSTEM_WIDE" -eq 0 ]]; then
+    case ":$PATH:" in
+        *":$BIN_DIR:"*) ;;
+        *)
+            RC_FILE="$HOME/.bashrc"
+            [[ -n "${ZSH_VERSION:-}" || "${SHELL:-}" == *zsh ]] && RC_FILE="$HOME/.zshrc"
+            LINE="export PATH=\"$BIN_DIR:\$PATH\""
+            if ! grep -qF "$LINE" "$RC_FILE" 2>/dev/null; then
+                echo "" >> "$RC_FILE"
+                echo "# Added by sodium's install.sh" >> "$RC_FILE"
+                echo "$LINE" >> "$RC_FILE"
+                echo
+                echo "Added $BIN_DIR to PATH in $RC_FILE — restart your shell (or source $RC_FILE)."
+            fi
+            ;;
+    esac
+fi
+
+LOGO_PNG="$REPO_ROOT/assets/logo.png"
+
+if [[ "$OS" == "Linux" && -x "$TERMINAL_BIN" ]]; then
+    echo
+    echo "Installing .desktop entry..."
+    mkdir -p "$DESKTOP_DIR"
+    ICON_LINE=""
+    if [[ -f "$LOGO_PNG" ]]; then
+        ICON_DIR="$(dirname "$DESKTOP_DIR")/icons/hicolor/512x512/apps"
+        mkdir -p "$ICON_DIR"
+        cp -f "$LOGO_PNG" "$ICON_DIR/sodium-terminal.png"
+        ICON_LINE="Icon=sodium-terminal"
+    fi
+    cat > "$DESKTOP_DIR/sodium-terminal.desktop" <<EOF
+[Desktop Entry]
+Type=Application
+Name=Sodium
+GenericName=Terminal
+Comment=GPU-accelerated native terminal
+Exec=$TERMINAL_BIN
+TryExec=$TERMINAL_BIN
+Terminal=false
+Categories=System;TerminalEmulator;
+StartupWMClass=sodium-terminal
+Actions=new-window;dropdown;
+$ICON_LINE
+
+[Desktop Action new-window]
+Name=New Window
+Exec=$TERMINAL_BIN
+
+[Desktop Action dropdown]
+Name=Toggle Quick Dropdown
+Exec=$TERMINAL_BIN --toggle-dropdown
+EOF
+    command -v update-desktop-database >/dev/null 2>&1 && update-desktop-database "$DESKTOP_DIR" 2>/dev/null || true
+    echo "  'Sodium' should now show up in your app launcher."
+elif [[ "$OS" == "Darwin" && -x "$TERMINAL_BIN" ]]; then
+    echo
+    echo "Installing $APPS_DIR/Sodium.app so Spotlight can find it..."
+    APP_BUNDLE="$APPS_DIR/Sodium.app"
+    mkdir -p "$APP_BUNDLE/Contents/MacOS" "$APP_BUNDLE/Contents/Resources"
+    cp -f "$TERMINAL_BIN" "$APP_BUNDLE/Contents/MacOS/sodium-terminal"
+    chmod 755 "$APP_BUNDLE/Contents/MacOS/sodium-terminal"
+
+    if [[ -f "$LOGO_PNG" ]] && command -v sips >/dev/null 2>&1 && command -v iconutil >/dev/null 2>&1; then
+        ICONSET="$(mktemp -d)/sodium.iconset"
+        mkdir -p "$ICONSET"
+        for sz in 16 32 128 256 512; do
+            sips -z "$sz" "$sz" "$LOGO_PNG" --out "$ICONSET/icon_${sz}x${sz}.png" >/dev/null 2>&1
+            sz2=$((sz * 2))
+            sips -z "$sz2" "$sz2" "$LOGO_PNG" --out "$ICONSET/icon_${sz}x${sz}@2x.png" >/dev/null 2>&1 || true
+        done
+        iconutil -c icns "$ICONSET" -o "$APP_BUNDLE/Contents/Resources/sodium.icns" 2>/dev/null || true
+    fi
+
+    ICON_KEY=""
+    [[ -f "$APP_BUNDLE/Contents/Resources/sodium.icns" ]] && \
+        ICON_KEY="    <key>CFBundleIconFile</key><string>sodium.icns</string>"
+
+    cat > "$APP_BUNDLE/Contents/Info.plist" <<EOF
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>CFBundleName</key><string>Sodium</string>
+    <key>CFBundleDisplayName</key><string>Sodium</string>
+    <key>CFBundleExecutable</key><string>sodium-terminal</string>
+    <key>CFBundleIdentifier</key><string>dev.sodium.terminal</string>
+    <key>CFBundleVersion</key><string>0.1.0</string>
+    <key>CFBundleShortVersionString</key><string>0.1.0</string>
+    <key>CFBundlePackageType</key><string>APPL</string>
+    <key>NSHighResolutionCapable</key><true/>
+$ICON_KEY
+</dict>
+</plist>
+EOF
+    echo "  Spotlight-search 'Sodium' to launch it."
+fi
+
+if [[ "$LAUNCH" -eq 1 && -x "$TERMINAL_BIN" ]]; then
+    echo
+    echo "Launching Sodium..."
+    if [[ "$OS" == "Darwin" && -d "$APPS_DIR/Sodium.app" ]]; then
+        open "$APPS_DIR/Sodium.app"
+    else
+        nohup "$TERMINAL_BIN" >/dev/null 2>&1 &
+    fi
+fi
+
+echo
+echo "Done."

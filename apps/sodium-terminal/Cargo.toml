@@ -1,0 +1,56 @@
+[package]
+name = "sodium-terminal"
+description = "sodium's GPU-accelerated native terminal front-end (GPUI + DirectWrite/Metal)."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+
+[[bin]]
+name = "sodium-terminal"
+path = "src/main.rs"
+
+[features]
+default = []
+# Embeds uiAccess="true" in the Windows application manifest so Windows places
+# the topmost terminal window in ZBID_UIACCESS (above Task Manager's
+# ZBID_SYSTEM_TOOLS and shell surfaces). Requires Authenticode signing with a
+# locally trusted certificate and installing under Program Files (handled by
+# `install.ps1 -UiAccess`); kept opt-in so unsigned local dev builds still run.
+uiaccess = []
+
+[dependencies]
+# Disable gpui's built-in `windows-manifest` feature so build.rs owns the single
+# unified manifest (including PerMonitorV2, SegmentHeap, Common-Controls, and
+# optional uiAccess="true") without colliding in link.exe.
+gpui = { version = "0.3.0", default-features = false }
+raw-window-handle = "0.6"
+vte = "0.15"
+portable-pty = "0.9"
+anyhow.workspace = true
+base64 = "0.23"
+image = { version = "0.25", default-features = false, features = ["png"] }
+unicode-width = "0.2"
+arboard = "3"
+async-channel = "2"
+flate2 = "1"
+serde_json = "1"
+ureq = "3"
+
+[target.'cfg(target_os = "windows")'.dependencies]
+gpui_platform_windows = { version = "0.3.0", default-features = false, features = ["d3d11"] }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+# Note: gpui_platform_linux 0.3.0's `x11` feature requires an unpublished
+# `zed-xim = "=0.3.0"` crate on crates.io, so enable `wayland` cleanly by default.
+gpui_platform = { version = "0.3.0", features = ["wayland"] }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+gpui_platform = "0.3.0"
+
+[target.'cfg(not(any(target_os = "windows", target_os = "linux", target_os = "macos")))'.dependencies]
+gpui_platform = "0.3.0"
+
+[target.'cfg(target_os = "windows")'.build-dependencies]
+winresource = "0.1"

@@ -1,0 +1,37 @@
+[workspace]
+resolver = "3"
+members = [
+    "crates/sodium-core",
+    "crates/coreutils/ls",
+    "crates/coreutils/cat",
+    "crates/coreutils/pwd",
+    "crates/coreutils/echo",
+    "crates/coreutils/cp",
+    "crates/coreutils/mv",
+    "crates/coreutils/rm",
+    "apps/sodium-terminal",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+authors = ["Sodium contributors"]
+repository = "https://github.com/Hexadecimall/sodium"
+
+[workspace.dependencies]
+sodium-core = { path = "crates/sodium-core" }
+clap = { version = "4", features = ["derive"] }
+anyhow = "1"
+
+[profile.release]
+opt-level = 3
+lto = false
+codegen-units = 16
+# NOT "abort" — sodium-terminal relies on catch_unwind for crash resilience
+# (a panic inside one frame's render/VT-handling shouldn't take the whole
+# window down). panic=abort makes catch_unwind a no-op (no unwinding to
+# catch), which would silently defeat that safety net in exactly the build
+# that ships.
+panic = "unwind"
+strip = true

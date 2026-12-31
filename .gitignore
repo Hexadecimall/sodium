@@ -1,0 +1,10 @@
+/target
+.vscode/
+*.pdb
+
+# Only commit the 4 bundled JetBrainsMono Nerd Font Mono weights embedded in main.rs
+apps/sodium-terminal/fonts/3.5.1/*.ttf
+!apps/sodium-terminal/fonts/3.5.1/JetBrainsMonoNerdFontMono-Regular.ttf
+!apps/sodium-terminal/fonts/3.5.1/JetBrainsMonoNerdFontMono-Bold.ttf
+!apps/sodium-terminal/fonts/3.5.1/JetBrainsMonoNerdFontMono-Italic.ttf
+!apps/sodium-terminal/fonts/3.5.1/JetBrainsMonoNerdFontMono-BoldItalic.ttf
