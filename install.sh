@@ -27,7 +27,42 @@ for arg in "$@"; do
     esac
 done
 
-REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+SCRIPT_PATH="${BASH_SOURCE[0]:-}"
+REPO_ROOT=""
+TEMP_CLONE=""
+cleanup_temp() {
+    if [[ -n "$TEMP_CLONE" && -d "$TEMP_CLONE" ]]; then
+        rm -rf "$TEMP_CLONE"
+    fi
+}
+trap cleanup_temp EXIT
+
+if [[ -n "$SCRIPT_PATH" ]]; then
+    CANDIDATE="$(cd "$(dirname "$SCRIPT_PATH")" 2>/dev/null && pwd || true)"
+    if [[ -n "$CANDIDATE" && -f "$CANDIDATE/Cargo.toml" ]]; then
+        REPO_ROOT="$CANDIDATE"
+    fi
+fi
+
+if [[ -z "$REPO_ROOT" && -f "$PWD/Cargo.toml" ]] && grep -q 'apps/sodium-terminal' "$PWD/Cargo.toml" 2>/dev/null; then
+    REPO_ROOT="$PWD"
+fi
+
+if [[ -z "$REPO_ROOT" ]]; then
+    TEMP_CLONE="$(mktemp -d "${TMPDIR:-/tmp}/sodium-install.XXXXXX")"
+    echo "Downloading sodium source from GitHub (Hexadecimall/sodium)..."
+    if command -v git >/dev/null 2>&1; then
+        git clone --depth 1 https://github.com/Hexadecimall/sodium.git "$TEMP_CLONE/sodium"
+        REPO_ROOT="$TEMP_CLONE/sodium"
+    elif command -v curl >/dev/null 2>&1 && command -v tar >/dev/null 2>&1; then
+        curl -fsSL https://github.com/Hexadecimall/sodium/archive/refs/heads/main.tar.gz | tar -xz -C "$TEMP_CLONE"
+        REPO_ROOT="$TEMP_CLONE/sodium-main"
+    else
+        echo "error: Cargo.toml not found locally and neither git nor curl+tar is available to fetch sodium." >&2
+        exit 1
+    fi
+fi
+
 OS="$(uname -s)"
 
 is_writable() {

@@ -96,16 +96,37 @@ function Ensure-LocalCodeSigningCert {
     return $cert
 }
 
-$RepoRoot = if ($PSScriptRoot) {
+$TempClone = $null
+$RepoRoot = $null
+$ScriptDir = if ($PSScriptRoot) {
     $PSScriptRoot
 } elseif ($MyInvocation.MyCommand.Path) {
     Split-Path -Parent $MyInvocation.MyCommand.Path
 } else {
-    (Get-Location).Path
+    $null
+}
+if ($ScriptDir -and (Test-Path (Join-Path $ScriptDir "Cargo.toml"))) {
+    $RepoRoot = $ScriptDir
+} elseif ((Test-Path (Join-Path (Get-Location).Path "Cargo.toml")) -and ((Get-Content (Join-Path (Get-Location).Path "Cargo.toml") -Raw) -match 'apps/sodium-terminal')) {
+    $RepoRoot = (Get-Location).Path
+} else {
+    $TempClone = Join-Path $Env:TEMP ("sodium-install-" + [guid]::NewGuid().ToString("N"))
+    New-Item -ItemType Directory -Force -Path $TempClone | Out-Null
+    Write-Host "Downloading sodium source from GitHub (Hexadecimall/sodium)..." -ForegroundColor Cyan
+    if (Get-Command git -ErrorAction SilentlyContinue) {
+        git clone --depth 1 https://github.com/Hexadecimall/sodium.git (Join-Path $TempClone "sodium")
+        if ($LASTEXITCODE -ne 0) { throw "git clone failed" }
+        $RepoRoot = Join-Path $TempClone "sodium"
+    } else {
+        $ZipPath = Join-Path $TempClone "sodium.zip"
+        Invoke-WebRequest -Uri "https://github.com/Hexadecimall/sodium/archive/refs/heads/main.zip" -OutFile $ZipPath -UseBasicParsing
+        Expand-Archive -Path $ZipPath -DestinationPath $TempClone -Force
+        $RepoRoot = Join-Path $TempClone "sodium-main"
+    }
 }
 $ManifestPath = Join-Path $RepoRoot "Cargo.toml"
 if (-not (Test-Path $ManifestPath)) {
-    throw "Could not find Cargo.toml at $ManifestPath. Run install.ps1 from the sodium repository checkout."
+    throw "Could not find Cargo.toml at $ManifestPath."
 }
 $IsElevated = Test-Admin
 $SystemInstallDir = Join-Path $Env:ProgramFiles "Sodium"
@@ -325,6 +346,10 @@ if ($Launch -and (Test-Path $TerminalExe)) {
     # Launch via explorer.exe so an elevated installer spawns Sodium as the
     # normal desktop user (asInvoker + uiAccess) rather than as Administrator.
     Start-Process -FilePath "explorer.exe" -ArgumentList "`"$TerminalExe`""
+}
+
+if ($TempClone -and (Test-Path $TempClone)) {
+    Remove-Item -Path $TempClone -Recurse -Force -ErrorAction SilentlyContinue
 }
 
 Write-Host "`nDone. Open a new terminal window for the updated PATH to take effect." -ForegroundColor Green
