@@ -141,11 +141,19 @@ fi
 
 if [[ "$SYSTEM_WIDE" -eq 1 ]]; then
     BIN_DIR="/usr/local/bin"
-    DESKTOP_DIR="/usr/local/share/applications"
-    APPS_DIR="/Applications"
 else
     BIN_DIR="$HOME/.local/bin"
+fi
+
+if [[ "$SYSTEM_WIDE" -eq 1 ]] && is_writable "/usr/local/share/applications"; then
+    DESKTOP_DIR="/usr/local/share/applications"
+else
     DESKTOP_DIR="$HOME/.local/share/applications"
+fi
+
+if [[ "$SYSTEM_WIDE" -eq 1 ]] && is_writable "/Applications"; then
+    APPS_DIR="/Applications"
+else
     APPS_DIR="$HOME/Applications"
 fi
 
