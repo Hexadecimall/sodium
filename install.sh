@@ -2,7 +2,8 @@
 # Builds sodium in release mode and installs its binaries on Linux and macOS.
 #
 # Flags:
-#   --terminal-only   Only build and install sodium-terminal
+#   --terminal-only   Build and install sodium-terminal + sodium CLI (default on Unix)
+#   --with-coreutils  Also install Sodium's experimental Unix coreutils shims
 #   --launch          Launch Sodium after installing
 #
 # Installs system-wide (/usr/local/bin) when writable or run with sudo,
@@ -10,14 +11,20 @@
 
 set -euo pipefail
 
-TERMINAL_ONLY=0
+# Always prefer system POSIX coreutils so a prior custom `cp`/`rm` in
+# `/usr/local/bin` can never break this installer.
+SYS_CP="/bin/cp"; [[ -x "$SYS_CP" ]] || SYS_CP="cp"
+SYS_RM="/bin/rm"; [[ -x "$SYS_RM" ]] || SYS_RM="rm"
+
+TERMINAL_ONLY=1
 LAUNCH=0
 for arg in "$@"; do
     case "$arg" in
         --terminal-only) TERMINAL_ONLY=1 ;;
+        --with-coreutils) TERMINAL_ONLY=0 ;;
         --launch) LAUNCH=1 ;;
         -h|--help)
-            echo "Usage: ./install.sh [--terminal-only] [--launch]"
+            echo "Usage: ./install.sh [--terminal-only] [--with-coreutils] [--launch]"
             exit 0
             ;;
         *)
@@ -78,7 +85,7 @@ REPO_ROOT=""
 TEMP_CLONE=""
 cleanup_temp() {
     if [[ -n "$TEMP_CLONE" && -d "$TEMP_CLONE" ]]; then
-        rm -rf "$TEMP_CLONE"
+        "$SYS_RM" -rf "$TEMP_CLONE"
     fi
 }
 trap cleanup_temp EXIT
@@ -116,7 +123,7 @@ is_writable() {
     mkdir -p "$dir" 2>/dev/null || return 1
     local probe="$dir/.sodium-write-test-$$"
     ( : > "$probe" ) 2>/dev/null || return 1
-    rm -f "$probe"
+    "$SYS_RM" -f "$probe"
     return 0
 }
 
@@ -176,7 +183,7 @@ found_any=0
 for name in "${WORKSPACE_BINS[@]}"; do
     src="$RELEASE_DIR/$name"
     [[ -f "$src" && -x "$src" ]] || continue
-    cp -f "$src" "$BIN_DIR/$name"
+    "$SYS_CP" -f "$src" "$BIN_DIR/$name"
     chmod 755 "$BIN_DIR/$name"
     echo "  + $name"
     found_any=1
@@ -221,7 +228,7 @@ if [[ "$OS" == "Linux" && -x "$TERMINAL_BIN" ]]; then
     if [[ -f "$LOGO_PNG" ]]; then
         ICON_DIR="$(dirname "$DESKTOP_DIR")/icons/hicolor/512x512/apps"
         mkdir -p "$ICON_DIR"
-        cp -f "$LOGO_PNG" "$ICON_DIR/sodium-terminal.png"
+        "$SYS_CP" -f "$LOGO_PNG" "$ICON_DIR/sodium-terminal.png"
         ICON_LINE="Icon=sodium-terminal"
     fi
     cat > "$DESKTOP_DIR/sodium-terminal.desktop" <<EOF
@@ -253,7 +260,7 @@ elif [[ "$OS" == "Darwin" && -x "$TERMINAL_BIN" ]]; then
     echo "Installing $APPS_DIR/Sodium.app so Spotlight can find it..."
     APP_BUNDLE="$APPS_DIR/Sodium.app"
     mkdir -p "$APP_BUNDLE/Contents/MacOS" "$APP_BUNDLE/Contents/Resources"
-    cp -f "$TERMINAL_BIN" "$APP_BUNDLE/Contents/MacOS/sodium-terminal"
+    "$SYS_CP" -f "$TERMINAL_BIN" "$APP_BUNDLE/Contents/MacOS/sodium-terminal"
     chmod 755 "$APP_BUNDLE/Contents/MacOS/sodium-terminal"
 
     if [[ -f "$LOGO_PNG" ]] && command -v sips >/dev/null 2>&1 && command -v iconutil >/dev/null 2>&1; then

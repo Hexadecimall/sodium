@@ -8,8 +8,12 @@ use clap::Parser;
 #[command(name = "cp", version)]
 struct Args {
     /// Copy directories recursively.
-    #[arg(short = 'r', long = "recursive")]
+    #[arg(short = 'r', short_alias = 'R', long = "recursive")]
     recursive: bool,
+
+    /// Overwrite existing destination files without prompting (removes unreadable target first).
+    #[arg(short = 'f', long = "force")]
+    force: bool,
 
     /// Source paths, then the destination as the last argument.
     #[arg(required = true, num_args = 2..)]
@@ -31,12 +35,12 @@ fn main() -> Result<()> {
         } else {
             dest.clone()
         };
-        copy_one(src, &target, args.recursive)?;
+        copy_one(src, &target, args.recursive, args.force)?;
     }
     Ok(())
 }
 
-fn copy_one(src: &Path, dest: &Path, recursive: bool) -> Result<()> {
+fn copy_one(src: &Path, dest: &Path, recursive: bool, force: bool) -> Result<()> {
     let metadata = std::fs::symlink_metadata(src)
         .with_context(|| format!("cannot stat '{}'", src.display()))?;
 
@@ -47,9 +51,12 @@ fn copy_one(src: &Path, dest: &Path, recursive: bool) -> Result<()> {
         std::fs::create_dir_all(dest)?;
         for entry in std::fs::read_dir(src)? {
             let entry = entry?;
-            copy_one(&entry.path(), &dest.join(entry.file_name()), recursive)?;
+            copy_one(&entry.path(), &dest.join(entry.file_name()), recursive, force)?;
         }
     } else {
+        if force && dest.exists() {
+            let _ = std::fs::remove_file(dest);
+        }
         std::fs::copy(src, dest)
             .with_context(|| format!("cannot copy '{}' to '{}'", src.display(), dest.display()))?;
     }

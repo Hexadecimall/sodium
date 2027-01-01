@@ -1627,7 +1627,6 @@ mod platform {
         _is_fullscreen: bool,
     ) {
     }
-    pub fn start_native_drag(_hwnd: isize) {}
 
     pub fn get_window_rect(hwnd: isize) -> Option<(i32, i32, i32, i32)> {
         let win = hwnd as Id;
@@ -1929,7 +1928,6 @@ mod platform {
         _is_fullscreen: bool,
     ) {
     }
-    pub fn start_native_drag(_hwnd: isize) {}
     pub fn get_window_rect(_hwnd: isize) -> Option<(i32, i32, i32, i32)> {
         None
     }
@@ -1996,5 +1994,7 @@ pub use platform::{
     is_explorer_menu_installed, is_foreground_window, is_left_mouse_down, is_run_at_startup_enabled,
     is_window_visible, list_wsl_distros, monitor_work_area_at_cursor, monitor_work_area_for_hwnd,
     set_always_on_top, set_explorer_menu, set_frame_flags, set_native_frame, set_run_at_startup,
-    set_window_rect, show_and_focus, start_native_drag, sync_dwm_colors,
+    set_window_rect, show_and_focus, sync_dwm_colors,
 };
+#[cfg(windows)]
+pub use platform::start_native_drag;
