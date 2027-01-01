@@ -239,7 +239,7 @@ fn spawn_main_window(
         Some(TitlebarOptions {
             title: None,
             appears_transparent: true,
-            traffic_light_position: Some(point(px(14.0), px(12.0))),
+            traffic_light_position: Some(point(px(12.0), px(10.0))),
         })
     } else {
         Some(TitlebarOptions {
@@ -3138,13 +3138,30 @@ impl SodiumApp {
             return None;
         }
 
+        // On macOS with a single tab (and TabBarMode != Always), render ONLY a
+        // seamless Ghostty-style transparent drag strip for the floating traffic
+        // lights — zero pills, zero `PINNED`, zero `⌘⇧P`, zero extra chrome!
+        if mac_unified_bar && !show_tabs {
+            return Some(
+                div()
+                    .id("sodium-tabbar")
+                    .h(px(32.0))
+                    .w_full()
+                    .on_mouse_down(MouseButton::Left, |ev, window, _| {
+                        if ev.click_count >= 2 {
+                            window.zoom_window();
+                        } else {
+                            window.start_window_move();
+                        }
+                    }),
+            );
+        }
+
         let bar_bg = if mac_unified_bar {
-            t.background.blend(t.foreground, 0.03).to_hsla(
-                match t.backdrop {
-                    config::WindowBackdrop::Opaque => 1.0,
-                    _ => (t.opacity * 0.72).min(0.88),
-                },
-            )
+            t.background.blend(Rgb(0, 0, 0), 0.10).to_hsla(match t.backdrop {
+                config::WindowBackdrop::Opaque => 1.0,
+                _ => (t.opacity * 0.65).min(0.85),
+            })
         } else {
             t.background.blend(Rgb(0, 0, 0), 0.16).to_hsla(t.opacity)
         };
@@ -3161,7 +3178,6 @@ impl SodiumApp {
         for (i, sess) in self.sessions.iter().enumerate() {
             let selected = i == self.active;
             let title = sess.display_title();
-            let single_mac_tab = mac_unified_bar && self.sessions.len() == 1 && !show_tabs;
             tabs_area = tabs_area.child(
                 div()
                     .id(SharedString::from(format!("tab-pill-{i}")))
@@ -3170,21 +3186,13 @@ impl SodiumApp {
                     .rounded(px(6.0))
                     .cursor_pointer()
                     .bg(if selected {
-                        if single_mac_tab {
-                            t.foreground.to_hsla(0.06)
-                        } else {
-                            t.background.blend(t.foreground, 0.10).to_hsla(0.95)
-                        }
+                        t.background.blend(t.foreground, 0.10).to_hsla(0.95)
                     } else {
                         gpui::transparent_black()
                     })
                     .border_1()
                     .border_color(if selected {
-                        if single_mac_tab {
-                            t.foreground.to_hsla(0.10)
-                        } else {
-                            t.accent.to_hsla(0.55)
-                        }
+                        t.accent.to_hsla(0.55)
                     } else {
                         gpui::transparent_black()
                     })
@@ -3218,25 +3226,23 @@ impl SodiumApp {
                             .text_color(if selected { fg } else { fg_dim })
                             .child(title),
                     )
-                    .when(!single_mac_tab, |el| {
-                        el.child(
-                            div()
-                                .id(SharedString::from(format!("tab-x-{i}")))
-                                .px(px(3.0))
-                                .rounded(px(3.0))
-                                .text_size(px(10.5))
-                                .text_color(fg_dim)
-                                .on_mouse_down(
-                                    MouseButton::Left,
-                                    cx.listener(move |this, _, window, cx| {
-                                        cx.stop_propagation();
-                                        this.close_tab_at(i, window, cx);
-                                        cx.notify();
-                                    }),
-                                )
-                                .child("×"),
-                        )
-                    }),
+                    .child(
+                        div()
+                            .id(SharedString::from(format!("tab-x-{i}")))
+                            .px(px(3.0))
+                            .rounded(px(3.0))
+                            .text_size(px(10.5))
+                            .text_color(fg_dim)
+                            .on_mouse_down(
+                                MouseButton::Left,
+                                cx.listener(move |this, _, window, cx| {
+                                    cx.stop_propagation();
+                                    this.close_tab_at(i, window, cx);
+                                    cx.notify();
+                                }),
+                            )
+                            .child("×"),
+                    ),
             );
         }
 
@@ -3304,7 +3310,7 @@ impl SodiumApp {
 
         let mut bar = div()
             .id("sodium-tabbar")
-            .h(if mac_unified_bar { px(36.0) } else { px(28.0) })
+            .h(if mac_unified_bar { px(34.0) } else { px(28.0) })
             .w_full()
             .pl(if mac_unified_bar || (cfg!(target_os = "macos") && !self.is_dropdown) {
                 px(78.0)
@@ -3317,70 +3323,7 @@ impl SodiumApp {
             .border_color(sep)
             .flex()
             .items_center()
-            .justify_between()
             .child(tabs_area);
-
-        if mac_unified_bar {
-            let accent_badge_bg = t.accent.to_hsla(0.18);
-            let accent_badge_border = t.accent.to_hsla(0.45);
-            let accent_fg = t.accent.to_hsla(1.0);
-            let mut right_actions = div().flex().items_center().gap(px(6.0)).flex_shrink_0();
-            if t.always_on_top {
-                right_actions = right_actions.child(
-                    div()
-                        .id("mac-pin-indicator")
-                        .px(px(7.0))
-                        .py(px(2.0))
-                        .rounded(px(5.0))
-                        .bg(accent_badge_bg)
-                        .border_1()
-                        .border_color(accent_badge_border)
-                        .text_size(px(10.0))
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(accent_fg)
-                        .cursor_pointer()
-                        .hover(move |s| s.border_color(accent_hi))
-                        .active(|s| s.opacity(0.8))
-                        .on_mouse_down(
-                            MouseButton::Left,
-                            cx.listener(|this, _, window, cx| {
-                                cx.stop_propagation();
-                                let mut next = this.theme.clone();
-                                next.always_on_top = !next.always_on_top;
-                                this.apply_theme(next, true, window, cx);
-                            }),
-                        )
-                        .child("PINNED"),
-                );
-            }
-            right_actions = right_actions.child(
-                div()
-                    .id("mac-titlebar-palette-btn")
-                    .px(px(7.0))
-                    .py(px(2.0))
-                    .rounded(px(5.0))
-                    .cursor_pointer()
-                    .text_size(px(11.0))
-                    .text_color(fg_dim)
-                    .hover(move |s| s.bg(btn_hover_bg).text_color(fg))
-                    .active(move |s| s.bg(accent_press).opacity(0.85))
-                    .on_mouse_down(
-                        MouseButton::Left,
-                        cx.listener(|this, _, _, cx| {
-                            cx.stop_propagation();
-                            this.settings.close();
-                            if this.palette.open {
-                                this.palette.close();
-                            } else {
-                                this.palette.open_page(PalettePage::Root);
-                            }
-                            cx.notify();
-                        }),
-                    )
-                    .child("⌘⇧P"),
-            );
-            bar = bar.child(right_actions);
-        }
 
         if is_draggable {
             let hwnd = self.hwnd;
