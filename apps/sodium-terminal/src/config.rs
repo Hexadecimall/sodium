@@ -218,12 +218,17 @@ impl WindowBackdrop {
             // to avoid GPUI's legacy Win10 `SetWindowCompositionAttribute` titlebar glitch.
             #[cfg(target_os = "windows")]
             Self::Transparent | Self::Blurred => gpui::WindowBackgroundAppearance::Transparent,
+            #[cfg(target_os = "windows")]
+            Self::Mica => gpui::WindowBackgroundAppearance::MicaBackdrop,
+            #[cfg(target_os = "windows")]
+            Self::MicaAlt => gpui::WindowBackgroundAppearance::MicaAltBackdrop,
+            // On macOS & Linux, `Blurred`, `Mica`, and `MicaAlt` all map to native
+            // compositor blur (`NSVisualEffectView` vibrancy on macOS, Wayland blur on Linux)
+            // because `MicaBackdrop`/`MicaAltBackdrop` are Windows-only in GPUI.
             #[cfg(not(target_os = "windows"))]
             Self::Transparent => gpui::WindowBackgroundAppearance::Transparent,
             #[cfg(not(target_os = "windows"))]
-            Self::Blurred => gpui::WindowBackgroundAppearance::Blurred,
-            Self::Mica => gpui::WindowBackgroundAppearance::MicaBackdrop,
-            Self::MicaAlt => gpui::WindowBackgroundAppearance::MicaAltBackdrop,
+            Self::Blurred | Self::Mica | Self::MicaAlt => gpui::WindowBackgroundAppearance::Blurred,
         }
     }
 

@@ -269,7 +269,248 @@ pub mod winkey {
     }
 }
 
-#[cfg(not(windows))]
+#[cfg(target_os = "macos")]
+pub mod winkey {
+    //! Native macOS global Quick Dropdown hotkey via Apple's Carbon HIToolbox
+    //! (`RegisterEventHotKey` + `InstallEventHandler` on `GetApplicationEventTarget()`).
+    //! Works system-wide across every app, Space, and full-screen window with
+    //! ZERO Accessibility permissions required!
+
+    use std::ffi::c_void;
+    use std::sync::atomic::{AtomicBool, AtomicPtr, AtomicUsize, Ordering};
+
+    const K_EVENT_CLASS_KEYBOARD: u32 = u32::from_be_bytes(*b"keyb");
+    const K_EVENT_HOT_KEY_PRESSED: u32 = 5;
+    const HOTKEY_SIGNATURE: u32 = u32::from_be_bytes(*b"SODM");
+    const HOTKEY_ID: u32 = 1;
+
+    const CMD_KEY: u32 = 1 << 8;
+    const SHIFT_KEY: u32 = 1 << 9;
+    const OPTION_KEY: u32 = 1 << 11;
+    const CONTROL_KEY: u32 = 1 << 12;
+
+    #[repr(C)]
+    struct EventTypeSpec {
+        event_class: u32,
+        event_kind: u32,
+    }
+
+    #[repr(C)]
+    struct EventHotKeyID {
+        signature: u32,
+        id: u32,
+    }
+
+    type EventHandlerCallRef = *mut c_void;
+    type EventRef = *mut c_void;
+    type EventTargetRef = *mut c_void;
+    type EventHandlerRef = *mut c_void;
+    type EventHotKeyRef = *mut c_void;
+    type EventHandlerProc =
+        unsafe extern "C" fn(EventHandlerCallRef, EventRef, *mut c_void) -> i32;
+
+    #[link(name = "Carbon", kind = "framework")]
+    unsafe extern "C" {
+        fn GetApplicationEventTarget() -> EventTargetRef;
+        fn InstallEventHandler(
+            in_target: EventTargetRef,
+            in_handler: EventHandlerProc,
+            in_num_types: u32,
+            in_list: *const EventTypeSpec,
+            in_user_data: *mut c_void,
+            out_ref: *mut EventHandlerRef,
+        ) -> i32;
+        fn RemoveEventHandler(in_handler_ref: EventHandlerRef) -> i32;
+        fn RegisterEventHotKey(
+            in_hot_key_code: u32,
+            in_hot_key_modifiers: u32,
+            in_hot_key_id: EventHotKeyID,
+            in_target: EventTargetRef,
+            in_options: u32,
+            out_ref: *mut EventHotKeyRef,
+        ) -> i32;
+        fn UnregisterEventHotKey(in_hot_key: EventHotKeyRef) -> i32;
+    }
+
+    static DROPDOWN_PRESSED: AtomicBool = AtomicBool::new(false);
+    static HANDLER_REF: AtomicPtr<c_void> = AtomicPtr::new(std::ptr::null_mut());
+    static HOTKEY_REF: AtomicPtr<c_void> = AtomicPtr::new(std::ptr::null_mut());
+    static REGISTERED_SPEC: AtomicUsize = AtomicUsize::new(0);
+
+    unsafe extern "C" fn hotkey_callback(
+        _next_handler: EventHandlerCallRef,
+        _event: EventRef,
+        _user_data: *mut c_void,
+    ) -> i32 {
+        DROPDOWN_PRESSED.store(true, Ordering::Release);
+        0
+    }
+
+    fn parse_mac_hotkey(spec: &str) -> Option<(u32, u32)> {
+        let mut mods = 0u32;
+        let mut vk: Option<u32> = None;
+        for raw in spec.split('+') {
+            let tok = raw.trim().to_ascii_lowercase();
+            match tok.as_str() {
+                "alt" | "option" | "opt" => mods |= OPTION_KEY,
+                "ctrl" | "control" => mods |= CONTROL_KEY,
+                "shift" => mods |= SHIFT_KEY,
+                "win" | "super" | "meta" | "cmd" | "command" => mods |= CMD_KEY,
+                "`" | "~" | "grave" | "backquote" | "tilde" => vk = Some(0x32),
+                "space" => vk = Some(0x31),
+                "tab" => vk = Some(0x30),
+                "enter" | "return" => vk = Some(0x24),
+                "esc" | "escape" => vk = Some(0x35),
+                "-" | "minus" => vk = Some(0x1B),
+                "=" | "equal" | "plus" => vk = Some(0x18),
+                "[" => vk = Some(0x21),
+                "]" => vk = Some(0x1E),
+                "\\" => vk = Some(0x2A),
+                ";" => vk = Some(0x29),
+                "'" => vk = Some(0x27),
+                "," => vk = Some(0x2B),
+                "." => vk = Some(0x2F),
+                "/" => vk = Some(0x2C),
+                "f1" => vk = Some(0x7A),
+                "f2" => vk = Some(0x78),
+                "f3" => vk = Some(0x63),
+                "f4" => vk = Some(0x76),
+                "f5" => vk = Some(0x60),
+                "f6" => vk = Some(0x61),
+                "f7" => vk = Some(0x62),
+                "f8" => vk = Some(0x64),
+                "f9" => vk = Some(0x65),
+                "f10" => vk = Some(0x6D),
+                "f11" => vk = Some(0x67),
+                "f12" => vk = Some(0x6F),
+                "a" => vk = Some(0x00),
+                "b" => vk = Some(0x0B),
+                "c" => vk = Some(0x08),
+                "d" => vk = Some(0x02),
+                "e" => vk = Some(0x0E),
+                "f" => vk = Some(0x03),
+                "g" => vk = Some(0x05),
+                "h" => vk = Some(0x04),
+                "i" => vk = Some(0x22),
+                "j" => vk = Some(0x26),
+                "k" => vk = Some(0x28),
+                "l" => vk = Some(0x25),
+                "m" => vk = Some(0x2E),
+                "n" => vk = Some(0x2D),
+                "o" => vk = Some(0x1F),
+                "p" => vk = Some(0x23),
+                "q" => vk = Some(0x0C),
+                "r" => vk = Some(0x0F),
+                "s" => vk = Some(0x01),
+                "t" => vk = Some(0x11),
+                "u" => vk = Some(0x20),
+                "v" => vk = Some(0x09),
+                "w" => vk = Some(0x0D),
+                "x" => vk = Some(0x07),
+                "y" => vk = Some(0x10),
+                "z" => vk = Some(0x06),
+                "0" => vk = Some(0x1D),
+                "1" => vk = Some(0x12),
+                "2" => vk = Some(0x13),
+                "3" => vk = Some(0x14),
+                "4" => vk = Some(0x15),
+                "5" => vk = Some(0x17),
+                "6" => vk = Some(0x16),
+                "7" => vk = Some(0x1A),
+                "8" => vk = Some(0x1C),
+                "9" => vk = Some(0x19),
+                _ => {}
+            }
+        }
+        Some((mods, vk?))
+    }
+
+    fn ensure_handler_installed() {
+        if !HANDLER_REF.load(Ordering::Acquire).is_null() {
+            return;
+        }
+        unsafe {
+            let target = GetApplicationEventTarget();
+            if target.is_null() {
+                return;
+            }
+            let spec = EventTypeSpec {
+                event_class: K_EVENT_CLASS_KEYBOARD,
+                event_kind: K_EVENT_HOT_KEY_PRESSED,
+            };
+            let mut out: EventHandlerRef = std::ptr::null_mut();
+            let status =
+                InstallEventHandler(target, hotkey_callback, 1, &spec, std::ptr::null_mut(), &mut out);
+            if status == 0 && !out.is_null() {
+                HANDLER_REF.store(out, Ordering::Release);
+            }
+        }
+    }
+
+    pub fn register_window(_hwnd: isize) {}
+    pub fn unregister_window(_hwnd: isize) {}
+
+    pub fn set_dropdown_hotkey(spec: &str) {
+        let (mods, vk) = parse_mac_hotkey(spec).unwrap_or((OPTION_KEY, 0x32));
+        let packed = ((mods as usize) << 16) | (vk as usize);
+        if REGISTERED_SPEC.load(Ordering::Acquire) == packed
+            && !HOTKEY_REF.load(Ordering::Acquire).is_null()
+        {
+            return;
+        }
+        ensure_handler_installed();
+        unsafe {
+            let old = HOTKEY_REF.swap(std::ptr::null_mut(), Ordering::AcqRel);
+            if !old.is_null() {
+                let _ = UnregisterEventHotKey(old);
+            }
+            let target = GetApplicationEventTarget();
+            if target.is_null() {
+                return;
+            }
+            let id = EventHotKeyID {
+                signature: HOTKEY_SIGNATURE,
+                id: HOTKEY_ID,
+            };
+            let mut out: EventHotKeyRef = std::ptr::null_mut();
+            let status = RegisterEventHotKey(vk, mods, id, target, 0, &mut out);
+            if status == 0 && !out.is_null() {
+                HOTKEY_REF.store(out, Ordering::Release);
+                REGISTERED_SPEC.store(packed, Ordering::Release);
+            }
+        }
+    }
+
+    pub fn install(dropdown_hotkey: &str) {
+        set_dropdown_hotkey(dropdown_hotkey);
+    }
+
+    pub fn uninstall() {
+        unsafe {
+            let hk = HOTKEY_REF.swap(std::ptr::null_mut(), Ordering::AcqRel);
+            if !hk.is_null() {
+                let _ = UnregisterEventHotKey(hk);
+            }
+            let h = HANDLER_REF.swap(std::ptr::null_mut(), Ordering::AcqRel);
+            if !h.is_null() {
+                let _ = RemoveEventHandler(h);
+            }
+            REGISTERED_SPEC.store(0, Ordering::Release);
+        }
+    }
+
+    pub fn take_win_t_for(_hwnd: isize) -> bool {
+        false
+    }
+    pub fn take_win_w_for(_hwnd: isize) -> bool {
+        false
+    }
+    pub fn take_dropdown_toggle() -> bool {
+        DROPDOWN_PRESSED.swap(false, Ordering::AcqRel)
+    }
+}
+
+#[cfg(all(not(windows), not(target_os = "macos")))]
 pub mod winkey {
     pub fn register_window(_hwnd: isize) {}
     pub fn unregister_window(_hwnd: isize) {}
@@ -1498,6 +1739,24 @@ mod platform {
         unsafe { f(obj, s) }
     }
 
+    unsafe fn msg_isize(obj: Id, s: Sel) -> isize {
+        if obj.is_null() {
+            return 0;
+        }
+        let f: unsafe extern "C" fn(Id, Sel) -> isize =
+            unsafe { std::mem::transmute(objc_msgSend as *const c_void) };
+        unsafe { f(obj, s) }
+    }
+
+    unsafe fn msg_i32(obj: Id, s: Sel) -> i32 {
+        if obj.is_null() {
+            return 0;
+        }
+        let f: unsafe extern "C" fn(Id, Sel) -> i32 =
+            unsafe { std::mem::transmute(objc_msgSend as *const c_void) };
+        unsafe { f(obj, s) }
+    }
+
     unsafe fn msg_id_usize(obj: Id, s: Sel, idx: usize) -> Id {
         if obj.is_null() {
             return std::ptr::null_mut();
@@ -1505,6 +1764,48 @@ mod platform {
         let f: unsafe extern "C" fn(Id, Sel, usize) -> Id =
             unsafe { std::mem::transmute(objc_msgSend as *const c_void) };
         unsafe { f(obj, s, idx) }
+    }
+
+    unsafe fn msg_id_i32(obj: Id, s: Sel, arg: i32) -> Id {
+        if obj.is_null() {
+            return std::ptr::null_mut();
+        }
+        let f: unsafe extern "C" fn(Id, Sel, i32) -> Id =
+            unsafe { std::mem::transmute(objc_msgSend as *const c_void) };
+        unsafe { f(obj, s, arg) }
+    }
+
+    unsafe fn msg_id_id(obj: Id, s: Sel, arg: Id) -> Id {
+        if obj.is_null() {
+            return std::ptr::null_mut();
+        }
+        let f: unsafe extern "C" fn(Id, Sel, Id) -> Id =
+            unsafe { std::mem::transmute(objc_msgSend as *const c_void) };
+        unsafe { f(obj, s, arg) }
+    }
+
+    unsafe fn msg_void_f64(obj: Id, s: Sel, arg: f64) {
+        if obj.is_null() {
+            return;
+        }
+        let f: unsafe extern "C" fn(Id, Sel, f64) =
+            unsafe { std::mem::transmute(objc_msgSend as *const c_void) };
+        unsafe { f(obj, s, arg) };
+    }
+
+    unsafe fn msg_point(obj: Id, s: Sel) -> NSPoint {
+        if obj.is_null() {
+            return NSPoint::default();
+        }
+        let f: unsafe extern "C" fn(Id, Sel) -> NSPoint =
+            unsafe { std::mem::transmute(objc_msgSend as *const c_void) };
+        unsafe { f(obj, s) }
+    }
+
+    unsafe fn nsstring(utf8_nul: &[u8]) -> Id {
+        let f: unsafe extern "C" fn(Id, Sel, *const c_char) -> Id =
+            unsafe { std::mem::transmute(objc_msgSend as *const c_void) };
+        unsafe { f(cls(b"NSString\0"), sel(b"stringWithUTF8String:\0"), utf8_nul.as_ptr() as *const c_char) }
     }
 
     unsafe fn msg_rect(obj: Id, s: Sel) -> NSRect {
@@ -1573,13 +1874,15 @@ mod platform {
     pub fn init_window(
         hwnd: isize,
         always_on_top: bool,
-        _native_frame: bool,
+        native_frame: bool,
         show_in_taskbar: bool,
     ) {
         let win = hwnd as Id;
         unsafe {
             // Never hide pinned windows when another app activates
             msg_void_bool(win, sel(b"setHidesOnDeactivate:\0"), 0);
+            // Enable native macOS window drop shadow
+            msg_void_bool(win, sel(b"setHasShadow:\0"), 1);
             if !show_in_taskbar {
                 // Dropdown window: float above menu bar & every Space & full-screen app!
                 msg_void_isize(win, sel(b"setLevel:\0"), NS_POPUP_MENU_WINDOW_LEVEL);
@@ -1591,14 +1894,36 @@ mod platform {
                         | NS_COLLECTION_STATIONARY
                         | NS_COLLECTION_IGNORES_CYCLE,
                 );
+                set_frame_flags(hwnd, false, false);
             } else {
                 set_always_on_top(hwnd, always_on_top);
+                set_native_frame(hwnd, native_frame);
             }
         }
     }
 
-    pub fn set_native_frame(_hwnd: isize, _native_frame: bool) {}
-    pub fn set_frame_flags(_hwnd: isize, _show_caption: bool, _show_thickframe: bool) {}
+    pub fn set_native_frame(hwnd: isize, native_frame: bool) {
+        set_frame_flags(hwnd, native_frame, native_frame);
+    }
+
+    /// Shows or hides macOS's native traffic light buttons (Close/Minimize/Zoom)
+    /// cleanly in Frameless mode — hidden at rest, revealed smoothly after the
+    /// 0.4s top-edge hover dwell!
+    pub fn set_frame_flags(hwnd: isize, show_caption: bool, _show_thickframe: bool) {
+        let win = hwnd as Id;
+        if win.is_null() {
+            return;
+        }
+        let hidden: i8 = if show_caption { 0 } else { 1 };
+        unsafe {
+            for btn_kind in 0usize..=2usize {
+                let btn = msg_id_usize(win, sel(b"standardWindowButton:\0"), btn_kind);
+                if !btn.is_null() {
+                    msg_void_bool(btn, sel(b"setHidden:\0"), hidden);
+                }
+            }
+        }
+    }
 
     pub fn set_always_on_top(hwnd: isize, always_on_top: bool) {
         let win = hwnd as Id;
@@ -1618,14 +1943,51 @@ mod platform {
     }
 
     pub fn apply_window_shape(
-        _hwnd: isize,
-        _shape: WindowShape,
-        _backdrop: WindowBackdrop,
-        _corner_radius: f32,
+        hwnd: isize,
+        shape: WindowShape,
+        backdrop: WindowBackdrop,
+        corner_radius: f32,
         _width_px: i32,
         _height_px: i32,
-        _is_fullscreen: bool,
+        is_fullscreen: bool,
     ) {
+        let win = hwnd as Id;
+        if win.is_null() {
+            return;
+        }
+        let needs_transparent_backing =
+            !is_fullscreen && (backdrop != WindowBackdrop::Opaque || shape != WindowShape::Native);
+        let layer_radius = if is_fullscreen {
+            0.0
+        } else {
+            match shape {
+                WindowShape::Native => 10.0,
+                WindowShape::Sharp => 0.0,
+                WindowShape::Rounded | WindowShape::Soft | WindowShape::Pill => {
+                    corner_radius.max(0.0) as f64
+                }
+                WindowShape::Chamfered | WindowShape::Notched => 0.0,
+            }
+        };
+        unsafe {
+            if needs_transparent_backing {
+                msg_void_bool(win, sel(b"setOpaque:\0"), 0);
+                let clear = msg_id(cls(b"NSColor\0"), sel(b"clearColor\0"));
+                msg_void_id(win, sel(b"setBackgroundColor:\0"), clear);
+            } else {
+                msg_void_bool(win, sel(b"setOpaque:\0"), 1);
+            }
+            let content = msg_id(win, sel(b"contentView\0"));
+            if !content.is_null() {
+                msg_void_bool(content, sel(b"setWantsLayer:\0"), 1);
+                let layer = msg_id(content, sel(b"layer\0"));
+                if !layer.is_null() {
+                    msg_void_f64(layer, sel(b"setCornerRadius:\0"), layer_radius);
+                    msg_void_bool(layer, sel(b"setMasksToBounds:\0"), if layer_radius > 0.0 { 1 } else { 0 });
+                }
+            }
+            msg_void(win, sel(b"invalidateShadow\0"));
+        }
     }
 
     pub fn get_window_rect(hwnd: isize) -> Option<(i32, i32, i32, i32)> {
@@ -1645,13 +2007,35 @@ mod platform {
     }
 
     pub fn get_cursor_pos() -> Option<(i32, i32)> {
-        None
+        unsafe {
+            let primary_h = primary_screen_height();
+            let pt = msg_point(cls(b"NSEvent\0"), sel(b"mouseLocation\0"));
+            Some((pt.x.round() as i32, (primary_h - pt.y).round() as i32))
+        }
     }
-    pub fn is_cursor_over_hwnd(_hwnd: isize) -> bool {
-        true
+
+    pub fn is_cursor_over_hwnd(hwnd: isize) -> bool {
+        let win = hwnd as Id;
+        if win.is_null() {
+            return false;
+        }
+        unsafe {
+            let pt = msg_point(cls(b"NSEvent\0"), sel(b"mouseLocation\0"));
+            let win_num = msg_isize(win, sel(b"windowNumber\0"));
+            let f: unsafe extern "C" fn(Id, Sel, NSPoint, isize) -> isize =
+                std::mem::transmute(objc_msgSend as *const c_void);
+            let top_num = f(
+                cls(b"NSWindow\0"),
+                sel(b"windowNumberAtPoint:belowWindowWithWindowNumber:\0"),
+                pt,
+                0,
+            );
+            top_num == win_num
+        }
     }
+
     pub fn is_left_mouse_down() -> bool {
-        false
+        unsafe { (msg_usize(cls(b"NSEvent\0"), sel(b"pressedMouseButtons\0")) & 1) != 0 }
     }
 
     pub fn set_window_rect(hwnd: isize, x: i32, y: i32, w: i32, h: i32) {
@@ -1677,16 +2061,51 @@ mod platform {
     }
 
     pub fn apply_backdrop(
-        _hwnd: isize,
-        _backdrop: WindowBackdrop,
+        hwnd: isize,
+        backdrop: WindowBackdrop,
         _native_frame: bool,
         _tint: crate::grid::Rgb,
         _opacity: f32,
     ) {
+        let win = hwnd as Id;
+        if win.is_null() {
+            return;
+        }
+        unsafe {
+            // Force VibrantDark appearance on macOS so `NSVisualEffectView`
+            // vibrancy blur always matches Sodium's dark themes richly!
+            let name = nsstring(b"NSAppearanceNameVibrantDark\0");
+            let appearance = msg_id_id(cls(b"NSAppearance\0"), sel(b"appearanceNamed:\0"), name);
+            if !appearance.is_null() {
+                msg_void_id(win, sel(b"setAppearance:\0"), appearance);
+            }
+            if backdrop == WindowBackdrop::Opaque {
+                msg_void_bool(win, sel(b"setOpaque:\0"), 1);
+            } else {
+                msg_void_bool(win, sel(b"setOpaque:\0"), 0);
+                let clear = msg_id(cls(b"NSColor\0"), sel(b"clearColor\0"));
+                msg_void_id(win, sel(b"setBackgroundColor:\0"), clear);
+            }
+            msg_void(win, sel(b"invalidateShadow\0"));
+        }
     }
+
     pub fn sync_dwm_colors(_hwnd: isize, _theme: &crate::config::Theme, _native_frame: bool) {}
+
     pub fn get_foreground_window() -> Option<isize> {
-        None
+        unsafe {
+            let ws = msg_id(cls(b"NSWorkspace\0"), sel(b"sharedWorkspace\0"));
+            let app = msg_id(ws, sel(b"frontmostApplication\0"));
+            if app.is_null() {
+                return None;
+            }
+            let pid = msg_i32(app, sel(b"processIdentifier\0"));
+            if pid > 0 && pid as u32 != std::process::id() {
+                Some(pid as isize)
+            } else {
+                None
+            }
+        }
     }
 
     pub fn show_and_focus(hwnd: isize, is_topmost: bool) {
@@ -1705,13 +2124,25 @@ mod platform {
         }
     }
 
-    pub fn hide_window_and_restore(hwnd: isize, _prev: Option<isize>) {
+    pub fn hide_window_and_restore(hwnd: isize, prev: Option<isize>) {
         let win = hwnd as Id;
-        if win.is_null() {
-            return;
+        if !win.is_null() {
+            unsafe {
+                msg_void_id(win, sel(b"orderOut:\0"), std::ptr::null_mut());
+            }
         }
-        unsafe {
-            msg_void_id(win, sel(b"orderOut:\0"), std::ptr::null_mut());
+        if let Some(pid) = prev.filter(|&p| p > 0) {
+            unsafe {
+                let app = msg_id_i32(
+                    cls(b"NSRunningApplication\0"),
+                    sel(b"runningApplicationWithProcessIdentifier:\0"),
+                    pid as i32,
+                );
+                if !app.is_null() {
+                    // NSApplicationActivateIgnoringOtherApps = 1 << 1
+                    msg_void_usize(app, sel(b"activateWithOptions:\0"), 1 << 1);
+                }
+            }
         }
     }
 
@@ -1725,6 +2156,20 @@ mod platform {
 
     pub fn monitor_work_area_at_cursor() -> Option<(i32, i32, i32, i32)> {
         unsafe {
+            let pt = msg_point(cls(b"NSEvent\0"), sel(b"mouseLocation\0"));
+            let screens = msg_id(cls(b"NSScreen\0"), sel(b"screens\0"));
+            let count = msg_usize(screens, sel(b"count\0"));
+            for i in 0..count {
+                let screen = msg_id_usize(screens, sel(b"objectAtIndex:\0"), i);
+                let f = msg_rect(screen, sel(b"frame\0"));
+                if pt.x >= f.origin.x
+                    && pt.x < f.origin.x + f.size.w
+                    && pt.y >= f.origin.y
+                    && pt.y < f.origin.y + f.size.h
+                {
+                    return screen_to_work_area(screen);
+                }
+            }
             let screen = msg_id(cls(b"NSScreen\0"), sel(b"mainScreen\0"));
             screen_to_work_area(screen)
         }
@@ -1754,10 +2199,49 @@ mod platform {
     ) -> Result<(), String> {
         Ok(())
     }
-    pub fn is_run_at_startup_enabled() -> bool {
-        false
+
+    fn launch_agent_path() -> Option<std::path::PathBuf> {
+        let home = std::env::var_os("HOME")?;
+        Some(
+            std::path::PathBuf::from(home)
+                .join("Library")
+                .join("LaunchAgents")
+                .join("dev.sodium.terminal.plist"),
+        )
     }
-    pub fn set_run_at_startup(_enable: bool, _exe_path: &str) -> Result<(), String> {
+
+    pub fn is_run_at_startup_enabled() -> bool {
+        launch_agent_path().is_some_and(|p| p.is_file())
+    }
+
+    pub fn set_run_at_startup(enable: bool, exe_path: &str) -> Result<(), String> {
+        let path = launch_agent_path().ok_or_else(|| "HOME not set".to_string())?;
+        if enable {
+            if let Some(parent) = path.parent() {
+                std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+            }
+            let plist = format!(
+                r#"<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>Label</key>
+    <string>dev.sodium.terminal</string>
+    <key>ProgramArguments</key>
+    <array>
+        <string>{exe_path}</string>
+        <string>--background</string>
+    </array>
+    <key>RunAtLoad</key>
+    <true/>
+</dict>
+</plist>
+"#
+            );
+            std::fs::write(&path, plist).map_err(|e| e.to_string())?;
+        } else if path.exists() {
+            std::fs::remove_file(&path).map_err(|e| e.to_string())?;
+        }
         Ok(())
     }
 }

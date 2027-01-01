@@ -1856,15 +1856,16 @@ fn render_shell_tab(app: &SodiumApp, cx: &mut Context<SodiumApp>) -> AnyElement 
                 ),
         );
 
-    let win_integration = cfg!(windows).then(|| {
+    let win_integration = (cfg!(windows) || cfg!(target_os = "macos")).then(|| {
         let explorer_on = crate::win32::is_explorer_menu_installed();
         let startup_on = crate::win32::is_run_at_startup_enabled();
-        div()
+        let mut section = div()
             .flex()
             .flex_col()
             .gap(px(6.0))
-            .child(label("System Integration", t))
-            .child(
+            .child(label("System Integration", t));
+        if cfg!(windows) {
+            section = section.child(
                 row_card(t)
                     .child(label("Explorer \"Open in Sodium\" Menu", t))
                     .child(toggle_pill(
@@ -1878,7 +1879,11 @@ fn render_shell_tab(app: &SodiumApp, cx: &mut Context<SodiumApp>) -> AnyElement 
                                 .unwrap_or_default();
                             let icon = std::env::current_exe()
                                 .ok()
-                                .and_then(|p| p.parent().and_then(|b| b.parent()).map(|r| r.join("logo.ico")))
+                                .and_then(|p| {
+                                    p.parent()
+                                        .and_then(|b| b.parent())
+                                        .map(|r| r.join("logo.ico"))
+                                })
                                 .filter(|p| p.is_file())
                                 .map(|p| p.to_string_lossy().into_owned());
                             match crate::win32::set_explorer_menu(next, &exe, icon.as_deref()) {
@@ -1897,36 +1902,37 @@ fn render_shell_tab(app: &SodiumApp, cx: &mut Context<SodiumApp>) -> AnyElement 
                         },
                         cx,
                     )),
-            )
-            .child(
-                row_card(t)
-                    .child(label("Start in Background at Login", t))
-                    .child(toggle_pill(
-                        "toggle-run-startup",
-                        startup_on,
-                        app,
-                        |this, _, cx| {
-                            let next = !crate::win32::is_run_at_startup_enabled();
-                            let exe = std::env::current_exe()
-                                .map(|p| p.to_string_lossy().into_owned())
-                                .unwrap_or_default();
-                            match crate::win32::set_run_at_startup(next, &exe) {
-                                Ok(()) => {
-                                    this.settings.status_message = Some(if next {
-                                        "Sodium will launch in background at Windows login".into()
-                                    } else {
-                                        "Disabled launch at login".into()
-                                    });
-                                }
-                                Err(e) => {
-                                    this.settings.status_message = Some(format!("Failed: {e}"));
-                                }
+            );
+        }
+        section.child(
+            row_card(t)
+                .child(label("Start in Background at Login", t))
+                .child(toggle_pill(
+                    "toggle-run-startup",
+                    startup_on,
+                    app,
+                    |this, _, cx| {
+                        let next = !crate::win32::is_run_at_startup_enabled();
+                        let exe = std::env::current_exe()
+                            .map(|p| p.to_string_lossy().into_owned())
+                            .unwrap_or_default();
+                        match crate::win32::set_run_at_startup(next, &exe) {
+                            Ok(()) => {
+                                this.settings.status_message = Some(if next {
+                                    "Sodium will launch in background at login".into()
+                                } else {
+                                    "Disabled launch at login".into()
+                                });
                             }
-                            cx.notify();
-                        },
-                        cx,
-                    )),
-            )
+                            Err(e) => {
+                                this.settings.status_message = Some(format!("Failed: {e}"));
+                            }
+                        }
+                        cx.notify();
+                    },
+                    cx,
+                )),
+        )
     });
 
     div()

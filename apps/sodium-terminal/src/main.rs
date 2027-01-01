@@ -1433,7 +1433,13 @@ impl SodiumApp {
                                     needs_redraw = true;
                                 }
                             } else if let Some((l, t, r, b)) = win32::get_window_rect(hwnd) {
-                                let scale = window.scale_factor();
+                                // Windows `GetCursorPos`/`GetWindowRect` are in physical pixels;
+                                // macOS `NSEvent.mouseLocation`/`NSWindow.frame` are in Cocoa points.
+                                let coord_scale = if cfg!(target_os = "macos") {
+                                    1.0
+                                } else {
+                                    window.scale_factor()
+                                };
                                 let over_us = win32::is_window_visible(hwnd)
                                     && win32::is_cursor_over_hwnd(hwnd);
                                 let inside = over_us
@@ -1442,10 +1448,10 @@ impl SodiumApp {
                                     && cy_px >= t
                                     && cy_px <= b;
 
-                                let top_trigger = (14.0 * scale).round() as i32;
-                                let top_keep = (48.0 * scale).round() as i32;
-                                let edge_pad = (12.0 * scale).round() as i32;
-                                let corner_pad = (22.0 * scale).round() as i32;
+                                let top_trigger = (14.0 * coord_scale).round() as i32;
+                                let top_keep = (48.0 * coord_scale).round() as i32;
+                                let edge_pad = (12.0 * coord_scale).round() as i32;
+                                let corner_pad = (22.0 * coord_scale).round() as i32;
 
                                 let prev_cap = app.hover_caption_active;
 
@@ -1800,11 +1806,15 @@ impl SodiumApp {
         self.dropdown_shown_at = Some(Instant::now());
         self.previous_foreground = win32::get_foreground_window().filter(|&fg| fg != hwnd);
         win32::set_window_rect(hwnd, hidden.0, hidden.1, hidden.2, hidden.3);
-        let scale = window.scale_factor();
-        let radius_px = if self.theme.window_shape == WindowShape::Native {
-            14.0 * scale
+        let coord_scale = if cfg!(target_os = "macos") {
+            1.0
         } else {
-            self.theme.corner_radius * scale
+            window.scale_factor()
+        };
+        let radius_px = if self.theme.window_shape == WindowShape::Native {
+            14.0 * coord_scale
+        } else {
+            self.theme.corner_radius * coord_scale
         };
         let shape = if self.theme.window_shape == WindowShape::Native {
             WindowShape::Rounded
@@ -2312,16 +2322,16 @@ impl SodiumApp {
             return;
         }
         let scale = window.scale_factor();
-        // Use exact outer `GetWindowRect` pixel dimensions instead of GPUI's
-        // rounded `viewport_size() * scale` to prevent 1px DPI clips or stale
-        // post-caption height clips!
+        let coord_scale = if cfg!(target_os = "macos") { 1.0 } else { scale };
+        // Use exact outer window rect dimensions instead of GPUI's rounded
+        // `viewport_size() * scale` to prevent 1px DPI clips or stale heights.
         let (width_px, height_px) = if let Some((l, t, r, b)) = win32::get_window_rect(hwnd) {
             (r - l, b - t)
         } else {
             let vp = window.viewport_size();
             (
-                (f32::from(vp.width) * scale).round() as i32,
-                (f32::from(vp.height) * scale).round() as i32,
+                (f32::from(vp.width) * coord_scale).round() as i32,
+                (f32::from(vp.height) * coord_scale).round() as i32,
             )
         };
         let fullscreen = window.is_fullscreen() || window.is_maximized();
@@ -2332,9 +2342,9 @@ impl SodiumApp {
             self.theme.window_shape
         };
         let radius_px = if self.is_dropdown && self.theme.window_shape == WindowShape::Native {
-            14.0 * scale
+            14.0 * coord_scale
         } else {
-            self.theme.corner_radius * scale
+            self.theme.corner_radius * coord_scale
         };
 
         let next = LastAppliedShape {
@@ -2571,7 +2581,14 @@ impl SodiumApp {
             cx.notify();
             return;
         }
-        if key == "f11" {
+        if key == "f11"
+            || (cfg!(target_os = "macos")
+                && key == "f"
+                && m.control
+                && m.platform
+                && !m.alt
+                && !m.shift)
+        {
             window.toggle_fullscreen();
             cx.notify();
             return;
@@ -3127,8 +3144,9 @@ impl SodiumApp {
         cx: &mut Context<Self>,
     ) -> Option<gpui::Stateful<gpui::Div>> {
         let t = &self.theme;
-        let mac_unified_bar =
-            cfg!(target_os = "macos") && !self.is_dropdown && t.chrome_mode != ChromeMode::Frameless;
+        let mac_unified_bar = cfg!(target_os = "macos")
+            && !self.is_dropdown
+            && (t.chrome_mode != ChromeMode::Frameless || self.hover_caption_active);
         let show_tabs = match t.tab_bar_mode {
             TabBarMode::Always => true,
             TabBarMode::Auto => self.sessions.len() > 1,
@@ -4720,14 +4738,16 @@ fn main() {
 
     let theme = Theme::load_or_create_default();
 
-    win32::winkey::install(&theme.dropdown_hotkey);
-
     create_application()
         // Keep the GPUI app loop alive after closing the last window so our
         // background daemon & global `Alt+\`` Quick Dropdown hotkey keep working
         // even after `exit` or closing the main window!
         .with_quit_mode(gpui::QuitMode::Explicit)
         .run(move |cx| {
+        // Install global hotkey AFTER NSApplication / Win32 message loop starts
+        // so Carbon `GetApplicationEventTarget()` and Windows hooks bind cleanly.
+        win32::winkey::install(&theme.dropdown_hotkey);
+
         // Load all 4 bundled JetBrainsMono Nerd Font Mono weights directly into
         // GPUI's DirectWrite/CoreText text system.
         let _ = cx.text_system().add_fonts(vec![
